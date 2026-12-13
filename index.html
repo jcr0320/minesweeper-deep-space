@@ -1,0 +1,1460 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>扫雷：深空行动 · 自由模式 + 战役模式</title>
+<style>
+/* ==========================================================================
+   0. 设计令牌 —— 继承原自由模式基底，扩展战役模式 5 章主题色（art-bible v1.4）
+   JS 只需切 body.dataset.chapter，即可整屏换色（orbit/belt/nebula/pyre/singularity）
+   ========================================================================== */
+:root{
+  --bg:#050912; --panel:#0b1426; --panel2:#0e1b33; --line:#1d3152;
+  --cyan:#00e5ff; --cyan-d:#007a99; --pink:#ff2d95; --gold:#ffd15c;
+  --green:#39ff9e; --red:#ff3b5c; --txt:#dce9ff; --muted:#6f86ad;
+  /* 章节动态令牌：默认第 1 章 ORBIT */
+  --ch-accent:#00e5ff; --ch-accent-rgb:0,229,255; --ch-accent-dim:#007a99;
+  --ch-glow:rgba(0,229,255,.35); --ch-tint:rgba(0,229,255,.06); --ch-hot:#ffd15c;
+  /* 尺度 / 语义色 / 层级 */
+  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-xl:18px; --r-pill:999px;
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px; --sp-6:32px;
+  --fs-caption:11px; --fs-body:13px; --fs-sub:15px; --fs-h3:18px; --fs-h2:24px; --fs-h1:30px; --fs-num:24px;
+  --muted-aa:#8fa3c4;  /* WCAG AA 关键小字 */
+  --star-on:#ffd15c; --star-off:#243a5c; --state-locked:#4a5c7a; --state-clear:#39ff9e;
+  --z-map:40; --z-scan:50; --z-banner:70; --z-modal:80; --z-boss:90; --z-transition:100;
+}
+/* 第4章数据属性是 pyre（不是 meltdown-core），主色熔火橙 #ff5722 / 次色熔金 #ff9040 */
+[data-chapter="belt"]       {--ch-accent:#ffa726;--ch-accent-rgb:255,167,38; --ch-accent-dim:#b36900;--ch-glow:rgba(255,167,38,.35);--ch-tint:rgba(255,167,38,.07)}
+[data-chapter="nebula"]     {--ch-accent:#b47cff;--ch-accent-rgb:180,124,255;--ch-accent-dim:#6d3bb5;--ch-glow:rgba(180,124,255,.35);--ch-tint:rgba(255,124,255,.07)}
+[data-chapter="pyre"]       {--ch-accent:#ff5722;--ch-accent-rgb:255,87,34;  --ch-accent-dim:#a3230a;--ch-glow:rgba(255,87,34,.42);--ch-tint:rgba(255,87,34,.08);--ch-hot:#ff9040}
+[data-chapter="singularity"]{--ch-accent:#ff3b5c;--ch-accent-rgb:255,59,92;  --ch-accent-dim:#991d33;--ch-glow:rgba(255,59,92,.4); --ch-tint:rgba(255,59,92,.08)}
+
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:"Segoe UI","Microsoft YaHei",sans-serif;
+  background:var(--bg);color:var(--txt);min-height:100vh;overflow-x:hidden;
+  background-image:
+    radial-gradient(1px 1px at 20% 30%,rgba(120,190,255,.5),transparent),
+    radial-gradient(1px 1px at 75% 15%,rgba(255,255,255,.35),transparent),
+    radial-gradient(1px 1px at 60% 70%,rgba(120,190,255,.4),transparent),
+    radial-gradient(1px 1px at 35% 85%,rgba(255,255,255,.3),transparent),
+    radial-gradient(2px 2px at 85% 60%,rgba(0,229,255,.35),transparent);
+  background-size:240px 240px;
+}
+.scan{position:fixed;inset:0;pointer-events:none;z-index:var(--z-scan);
+  background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,0,0,.10) 4px);opacity:.35}
+body.boss-mode .scan{opacity:.5;background-image:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,0,0,.10) 4px),linear-gradient(rgba(255,59,92,.05),rgba(255,59,92,.05))}
+.wrap{max-width:1320px;margin:0 auto;padding:22px 20px 60px}
+
+/* ---------- header ---------- */
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;
+  padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:20px;flex-wrap:wrap}
+.brand h1{font-size:30px;font-weight:800;letter-spacing:2px;
+  background:linear-gradient(90deg,var(--cyan),var(--pink));
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.brand p{color:var(--muted);font-size:13px;letter-spacing:4px;margin-top:4px}
+.hd-right{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.btn3d{border:1px solid var(--line);background:var(--panel);color:var(--muted);
+  padding:9px 14px;border-radius:8px;cursor:pointer;font-size:13px;transition:.2s}
+.btn3d:hover,.btn3d.on{color:var(--ch-accent);border-color:var(--ch-accent-dim);background:#0c2033}
+.mode-switch{display:flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.mode-switch button{border:0;background:transparent;color:var(--muted);padding:7px 13px;
+  border-radius:7px;cursor:pointer;font-size:12px;transition:.2s}
+.mode-switch button.on{background:var(--ch-accent-dim);color:#fff;box-shadow:0 0 14px var(--ch-glow)}
+
+/* ---------- layout ---------- */
+.main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start}
+@media(max-width:980px){.main{grid-template-columns:1fr}}
+
+/* ---------- HUD ---------- */
+.hud{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+@media(max-width:560px){.hud{grid-template-columns:repeat(2,1fr)}}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;position:relative;overflow:hidden}
+.stat::after{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--ch-accent);opacity:.7}
+.stat.pink::after{background:var(--pink)}.stat.gold::after{background:var(--gold)}.stat.green::after{background:var(--green)}
+.stat .lab{font-size:11px;color:var(--muted-aa);letter-spacing:2px}
+.stat .val{font-size:24px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums}
+.stat .val small{font-size:12px;color:var(--muted);font-weight:400}
+
+/* ---------- 难度 / 战役信息条 ---------- */
+.diff{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+.diff[hidden]{display:none!important}
+.diff button{flex:1;min-width:90px;border:1px solid var(--line);background:var(--panel);color:var(--muted);
+  padding:10px;border-radius:9px;cursor:pointer;font-size:13px;transition:.2s}
+.diff button b{display:block;color:var(--txt);font-size:14px;margin-bottom:2px}
+.diff button:hover{border-color:var(--cyan-d)}
+.diff button.active{border-color:var(--cyan);background:#0c2334;color:var(--cyan);box-shadow:0 0 18px rgba(0,229,255,.15)}
+.cmp-hud{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;
+  background:linear-gradient(90deg,var(--ch-tint),transparent);border:1px solid var(--ch-accent-dim);
+  border-left:3px solid var(--ch-accent);border-radius:10px;padding:9px 12px;font-size:12px}
+.cmp-hud[hidden]{display:none!important}
+.cmp-hud .cid{font-weight:800;color:var(--ch-accent);letter-spacing:1px}
+.rtag{display:inline-block;padding:2px 7px;margin-right:5px;border-radius:var(--r-pill);
+  background:var(--panel2);border:1px solid var(--line);color:var(--muted-aa);font-size:11px}
+.cmp-hud .extra{margin-left:auto;color:var(--gold);font-variant-numeric:tabular-nums}
+
+/* ---------- board ---------- */
+.board-frame{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;
+  position:relative;overflow:hidden}
+.board-frame::before{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(135deg,var(--ch-tint),transparent 40%)}
+.boss-mode .board-frame{border-color:var(--red);box-shadow:0 0 40px rgba(255,59,92,.25)}
+.boss-mode .board-frame::after{content:"";position:absolute;left:0;right:0;top:0;height:8px;
+  background:repeating-linear-gradient(45deg,#ff3b5c 0 10px,#1a0a10 10px 20px);opacity:.85}
+.board-scroll{overflow:auto;max-width:100%;padding:26px 10px 30px}
+.board{display:grid;gap:3px;width:max-content;margin:0 auto;
+  transform-style:preserve-3d;transition:transform .5s}
+.board.tilt{transform:rotateX(14deg)}
+.cell{width:34px;height:34px;border-radius:5px;display:flex;align-items:center;justify-content:center;
+  font-size:16px;font-weight:700;cursor:pointer;user-select:none;position:relative;
+  transform-style:preserve-3d;transition:transform .14s ease,background .18s,box-shadow .18s}
+.cell.covered{background:linear-gradient(150deg,#1d3152,#101d36);
+  box-shadow:-2px 3px 0 #070e1c, inset 1px 1px 0 rgba(140,195,255,.22);
+  transform:translateZ(9px)}
+.board.tilt .cell.covered:hover{transform:translateZ(16px) scale(1.06)}
+.cell.covered:hover{background:linear-gradient(150deg,#27416b,#152744);box-shadow:-2px 3px 0 #070e1c,0 0 14px var(--ch-glow)}
+.cell.revealed{background:#08111f;box-shadow:inset 0 0 0 1px rgba(0,229,255,.07);
+  transform:translateZ(0);cursor:default}
+.cell.flag{color:var(--pink)}
+.cell.mine{background:rgba(255,59,92,.2);box-shadow:inset 0 0 14px rgba(255,59,92,.5);color:var(--red)}
+.cell.boom{background:var(--red);color:#fff;animation:pulse .5s infinite alternate}
+@keyframes pulse{to{box-shadow:0 0 26px var(--red)}}
+.cell.hint{animation:hint 1s ease-in-out infinite alternate}
+@keyframes hint{to{box-shadow:0 0 18px var(--gold),inset 0 0 0 2px var(--gold)}}
+.n1{color:#4fc3f7}.n2{color:#39ff9e}.n3{color:#ff3b5c}.n4{color:#b47cff}
+.n5{color:#ffa726}.n6{color:#26c6da}.n7{color:#e6eefc}.n8{color:#8fa3c4}
+
+/* 战役规则状态类（is- 前缀，只作用于显示层，不改二维数组——支柱 P1） */
+.cell.covered.is-static{background:repeating-linear-gradient(45deg,#313844 0 4px,#0d1420 4px 8px)!important;
+  box-shadow:0 0 12px rgba(0,229,255,.45),inset 0 0 0 2px rgba(220,240,255,.5)!important;transform:translateZ(4px)}
+.cell.covered.is-fog{background:linear-gradient(150deg,#0a1120,#060b16)!important;
+  box-shadow:inset 0 0 12px #000!important;opacity:.5}
+.cell.is-ghost{animation:ghostFlash .5s ease-in-out 4}
+@keyframes ghostFlash{50%{background:rgba(180,124,255,.8);box-shadow:0 0 20px #b47cff;color:#fff}}
+.cell.covered.is-shift-warn{box-shadow:0 0 0 2px var(--gold),0 0 18px var(--gold)!important;
+  animation:hint .6s infinite alternate}
+.cell.flag-lost{animation:hint .3s 6}
+.cell.wrong-flag{animation:wrongFlag .3s 6}
+@keyframes wrongFlag{50%{background:rgba(255,59,92,.65);color:#fff}}
+.cell.known-mine::before{content:"✹";position:absolute;color:var(--red);font-size:14px;opacity:.85}
+body.is-overload-hit .board-frame{animation:overloadHit .4s ease-out}
+@keyframes overloadHit{0%{filter:brightness(1)}30%{filter:brightness(1.6) sepia(.3)}100%{filter:brightness(1)}}
+
+/* ---------- combo ---------- */
+.combo{position:absolute;right:22px;top:22px;font-size:26px;font-weight:800;color:var(--gold);
+  opacity:0;transform:translateY(10px);transition:.2s;pointer-events:none;text-shadow:0 0 18px rgba(255,209,92,.6)}
+.combo.show{opacity:1;transform:translateY(0)}
+
+/* ---------- side ---------- */
+.side{display:flex;flex-direction:column;gap:16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.panel h3{font-size:13px;letter-spacing:2px;color:var(--cyan);margin-bottom:14px;
+  display:flex;align-items:center;gap:8px}
+.panel h3::before{content:"";width:6px;height:6px;background:var(--cyan);border-radius:50%;box-shadow:0 0 8px var(--cyan)}
+.powers{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.power{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:11px 8px;
+  cursor:pointer;text-align:center;transition:.2s;position:relative}
+.power:hover{border-color:var(--cyan);transform:translateY(-2px)}
+.power.active{border-color:var(--gold);box-shadow:0 0 16px rgba(255,209,92,.3)}
+.power .ic{font-size:22px;line-height:1}
+.power .nm{font-size:12px;margin-top:5px;color:var(--txt)}
+.power .ct{position:absolute;top:5px;right:7px;font-size:11px;color:var(--gold);font-weight:700}
+.power.empty{opacity:.4;cursor:not-allowed}
+.tip{font-size:11px;color:var(--muted-aa);line-height:1.7;margin-top:12px}
+.achs{display:flex;flex-direction:column;gap:8px;max-height:180px;overflow:auto}
+.ach{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted);padding:7px 9px;
+  border-radius:8px;background:var(--panel2)}
+.ach.got{color:var(--gold);background:rgba(255,209,92,.08)}
+.ach .ai{font-size:17px;filter:grayscale(1)}
+.ach.got .ai{filter:none}
+.ach small{display:block;color:var(--muted);font-size:10px;margin-top:2px}
+.lb{font-size:12px}
+.lb .row{display:flex;justify-content:space-between;padding:6px 4px;border-bottom:1px dashed var(--line)}
+.lb .row:last-child{border:0}
+.lb .rk{color:var(--gold);width:22px}
+.lb .sc{color:var(--cyan);font-variant-numeric:tabular-nums}
+.lb .meta{color:var(--muted);font-size:10px}
+
+/* ---------- mask / modal ---------- */
+.mask{position:fixed;inset:0;background:rgba(2,6,14,.82);display:none;align-items:center;justify-content:center;z-index:var(--z-modal)}
+.mask.show{display:flex}
+.modal{background:var(--panel);border:1px solid var(--ch-accent-dim);border-radius:16px;padding:34px 40px;text-align:center;
+  max-width:420px;width:90%;box-shadow:0 0 60px var(--ch-glow);max-height:88vh;overflow:auto}
+.modal h2{font-size:28px;margin-bottom:8px}
+.modal.win h2{color:var(--green)}.modal.lose h2{color:var(--red)}
+.modal p{color:var(--muted-aa);font-size:13px;line-height:1.8;margin-bottom:18px}
+.modal .big{font-size:40px;font-weight:800;color:var(--gold);margin:10px 0}
+.modal button{border:0;background:linear-gradient(90deg,var(--ch-accent-dim),var(--ch-accent));color:#04121c;
+  font-weight:700;padding:12px 30px;border-radius:9px;cursor:pointer;font-size:14px;margin:4px}
+.modal button.ghost-btn{background:var(--panel2);border:1px solid var(--line);color:var(--txt)}
+.banner{position:fixed;top:18px;left:50%;transform:translateX(-50%) translateY(-80px);
+  background:var(--panel);border:1px solid var(--gold);color:var(--gold);padding:10px 20px;
+  border-radius:9px;font-size:13px;z-index:var(--z-banner);transition:.35s;opacity:0;
+  max-width:82vw;text-align:center;line-height:1.6}
+.banner.show{transform:translateX(-50%) translateY(0);opacity:1}
+.footer{text-align:center;color:var(--muted-aa);font-size:11px;margin-top:26px;letter-spacing:1px}
+
+/* ==========================================================================
+   战役模式 UI（cmp- 前缀；状态类统一 is-；data-chapter 驱动 --ch-* 令牌）
+   ========================================================================== */
+.cmp-map{position:fixed;inset:0;z-index:var(--z-map);background:rgba(5,9,18,.96);
+  backdrop-filter:blur(3px);overflow:auto;display:none}
+.cmp-map.show{display:block}
+.cmp-top{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:18px 28px;border-bottom:1px solid var(--line);
+  background:linear-gradient(90deg,var(--ch-tint),rgba(5,9,18,.97) 60%);flex-wrap:wrap}
+.cmp-title{font-size:24px;font-weight:800;letter-spacing:2px;color:var(--ch-accent)}
+.cmp-sub{font-size:12px;color:var(--muted-aa);letter-spacing:1px;margin-top:4px}
+.cmp-actions{display:flex;gap:8px}
+.cmp-body{max-width:1180px;margin:0 auto;padding:22px 24px 60px}
+.loadout{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:20px;
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 16px}
+.loadout .lo{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted-aa)}
+.loadout button{width:22px;height:22px;border:1px solid var(--line);background:var(--panel2);
+  color:var(--ch-accent);border-radius:5px;cursor:pointer;line-height:1}
+.loadout b{color:var(--gold);font-variant-numeric:tabular-nums;min-width:10px;text-align:center}
+.ch-card{margin-bottom:20px;border:1px solid var(--line);border-left:3px solid var(--ch-accent);
+  border-radius:var(--r-lg);padding:16px 18px;position:relative;overflow:hidden;
+  background:linear-gradient(120deg,var(--ch-tint),var(--panel) 45%)}
+.ch-card[data-chapter="belt"]{background-image:repeating-linear-gradient(45deg,transparent 0 42px,rgba(255,167,38,.05) 43px 45px),linear-gradient(120deg,var(--ch-tint),var(--panel) 45%)}
+.ch-card[data-chapter="nebula"]{background-image:radial-gradient(circle at 20% 30%,rgba(180,124,255,.16),transparent 55%),linear-gradient(120deg,var(--ch-tint),var(--panel) 45%)}
+.ch-card[data-chapter="pyre"]{background-image:repeating-linear-gradient(120deg,transparent 0 18px,rgba(255,87,34,.12) 19px,transparent 21px),linear-gradient(160deg,var(--ch-tint),var(--panel) 55%)}
+.ch-card[data-chapter="singularity"]{background-image:radial-gradient(circle at 75% 50%,transparent 20%,rgba(255,59,92,.13) 70%),linear-gradient(120deg,var(--ch-tint),var(--panel) 45%)}
+.ch-card.is-ch-locked{filter:grayscale(.55);opacity:.72}
+.ch-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.ch-head .num{font-size:44px;font-weight:800;color:var(--ch-accent);opacity:.18;line-height:1}
+.ch-head .cn{font-size:19px;font-weight:800;color:var(--ch-accent)}
+.ch-head .en{font-size:11px;letter-spacing:4px;color:var(--muted-aa)}
+.ch-head .prog{margin-left:auto;font-size:12px;color:var(--muted-aa)}
+.ch-head .prog b{color:var(--gold)}
+.ch-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+@media(max-width:760px){.ch-grid{grid-template-columns:repeat(2,1fr)}}
+.node{position:relative;min-height:104px;border:1px solid var(--line);border-radius:var(--r-md);
+  background:var(--panel2);padding:10px 8px;text-align:center;cursor:pointer;transition:.2s}
+.node:hover{transform:translateY(-2px);border-color:var(--ch-accent)}
+.node.is-locked{color:var(--state-locked);cursor:not-allowed;filter:grayscale(.7);border-style:dashed}
+.node.is-ready{border-color:var(--ch-accent);box-shadow:0 0 0 2px var(--ch-tint),0 0 18px var(--ch-glow);
+  animation:nodeReady 1.8s ease-in-out infinite}
+.node.is-clear{border-color:var(--state-clear)}
+.node .nid{font-size:12px;font-weight:800;color:var(--ch-accent);letter-spacing:1px}
+.node .nn{font-size:12px;color:var(--txt);margin:5px 0 3px}
+.node .ne{font-size:10px;color:var(--muted-aa);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .stars{font-size:13px;color:var(--star-off);margin-top:6px;letter-spacing:1px}
+.node .stars b{color:var(--star-on);font-weight:400}
+.node .bt{font-size:10px;color:var(--muted-aa);margin-top:2px;font-variant-numeric:tabular-nums}
+.node .bx{position:absolute;top:6px;right:7px;font-size:12px}
+.boss-badge{width:34px;height:34px;margin:2px auto;display:grid;place-items:center;font-size:17px;
+  clip-path:polygon(25% 5%,75% 5%,100% 50%,75% 95%,25% 95%,0 50%);
+  background:linear-gradient(150deg,#3a0f1a,#1a0810);color:var(--red)}
+.node.is-boss .nn{color:var(--red);font-weight:700}
+@keyframes nodeReady{0%,100%{box-shadow:0 0 0 2px var(--ch-tint),0 0 12px var(--ch-glow);transform:scale(1)}
+  50%{box-shadow:0 0 0 6px var(--ch-tint),0 0 24px var(--ch-glow);transform:scale(1.03)}}
+@keyframes nodeUnlock{0%{transform:scale(.5);opacity:0}70%{transform:scale(1.15)}100%{transform:scale(1);opacity:1}}
+.node.unlock{animation:nodeUnlock .55s cubic-bezier(.2,1.4,.4,1)}
+
+/* 关卡简报 / Boss 警示 */
+.modal.brief{border-top:4px solid var(--ch-accent)}
+.modal.boss-alert{border-color:var(--red);box-shadow:0 0 50px rgba(255,59,92,.3);animation:alertShake .5s ease-out}
+@keyframes alertShake{0%,100%{transform:translateX(0)}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
+.brief .ruleline{margin:12px 0;font-size:12px;color:var(--muted-aa);line-height:1.9}
+.brief .goal{font-size:12px;color:var(--gold);margin-bottom:18px}
+.boss-art{width:86px;height:86px;margin:0 auto 10px;display:grid;place-items:center;font-size:46px;
+  border-radius:50%;background:radial-gradient(circle,var(--ch-tint),transparent 70%);
+  animation:bossEnter .9s ease-out}
+@keyframes bossEnter{0%{transform:translateY(40px) scale(.6);opacity:0}100%{transform:none;opacity:1}}
+
+/* 结算 */
+.stars-rating{display:flex;justify-content:center;gap:14px;margin:12px 0 18px}
+.stars-rating .star{font-size:36px;line-height:1;color:var(--star-off)}
+.stars-rating .star.on{color:var(--star-on);animation:starPop .5s both}
+.stars-rating .star.on:nth-child(2){animation-delay:.16s}
+.stars-rating .star.on:nth-child(3){animation-delay:.32s}
+@keyframes starPop{0%{transform:scale(0) rotate(-20deg)}70%{transform:scale(1.3) rotate(4deg)}100%{transform:scale(1) rotate(0)}}
+.settle .rows{display:grid;gap:6px;text-align:left;margin:14px 0;font-size:12px}
+.settle .row{display:flex;justify-content:space-between;padding:6px 8px;border-radius:6px;background:var(--panel2)}
+.settle .row.ok b{color:var(--green)}.settle .row.no b{color:var(--muted)}
+.settle .row b{font-variant-numeric:tabular-nums}
+.settle .xp{color:var(--gold);font-weight:700;margin:10px 0}
+
+/* 技能树（9 节点 DAG，L0–L3 拓扑分层） */
+.modal.skill-modal{max-width:860px;width:94%}
+.sp-badge{color:var(--gold);font-size:24px;font-variant-numeric:tabular-nums}
+.tree{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}
+@media(max-width:720px){.tree{grid-template-columns:repeat(2,1fr)}}
+.tree-col{background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-md);padding:8px;min-height:120px}
+.tree-lv{font-size:10px;letter-spacing:2px;color:var(--muted);margin-bottom:8px}
+.skill{width:100%;min-height:82px;border:1px solid var(--line);border-radius:8px;background:var(--panel);
+  color:var(--txt);cursor:pointer;padding:8px 4px;display:flex;flex-direction:column;align-items:center;gap:2px;transition:.2s}
+.skill .sic{font-size:20px}
+.skill b{font-size:11px}.skill small{font-size:10px;color:var(--muted)}
+.skill.is-learned{border-color:var(--ch-accent);background:var(--ch-tint);box-shadow:0 0 14px var(--ch-glow)}
+.skill.is-learned::after{content:"✓";position:absolute;color:var(--green);font-size:12px;align-self:flex-end}
+.skill{position:relative}
+.skill.is-available{border-color:var(--gold);animation:nodeReady 1.8s infinite}
+.skill.is-locked{filter:grayscale(.85);opacity:.48;cursor:not-allowed}
+
+/* 设置（辅助功能） */
+.setting-row{display:flex;justify-content:space-between;align-items:center;padding:9px 10px;
+  border-radius:8px;background:var(--panel2);margin-bottom:8px;font-size:13px;text-align:left}
+.setting-row input{width:18px;height:18px;accent-color:var(--ch-accent)}
+
+/* ---------- 可访问性（art-bible §7） ---------- */
+body.a11y-shapes .cell.revealed::after{position:absolute;right:2px;bottom:1px;font-size:9px;color:#fff;opacity:.9}
+body.a11y-shapes .cell.revealed.n1::after{content:"●"}
+body.a11y-shapes .cell.revealed.n2::after{content:"●●"}
+body.a11y-shapes .cell.revealed.n3::after{content:"▲"}
+body.a11y-shapes .cell.revealed.n4::after{content:"■"}
+body.a11y-shapes .cell.revealed.n5::after{content:"◆"}
+body.a11y-shapes .cell.revealed.n6::after{content:"○"}
+body.a11y-shapes .cell.revealed.n7::after{content:"✚"}
+body.a11y-shapes .cell.revealed.n8::after{content:"✦"}
+body.a11y-contrast .cell.revealed{color:#fff!important;text-shadow:0 1px 2px #000;font-weight:800}
+body.reduce-motion *,body.reduce-motion *::before,body.reduce-motion *::after{
+  animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+body.reduce-motion .board.tilt{transform:none}
+body.reduce-motion .scan{display:none}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+}
+:focus-visible{outline:2px solid var(--ch-accent);outline-offset:2px}
+
+/* ==========================================================================
+   作弊 / 导演模式 —— 黑客终端风格（用户自定义道具数量 + 调试开关）
+   ========================================================================== */
+.cheat-badge{position:fixed;top:10px;right:14px;z-index:60;padding:5px 12px;border:1px solid #39ff9e;
+  border-radius:999px;background:rgba(5,20,14,.9);color:#39ff9e;font:600 12px/1 ui-monospace,Consolas,monospace;
+  letter-spacing:1px;box-shadow:0 0 14px rgba(57,255,158,.35);display:none}
+body.cheat-on .cheat-badge{display:block;animation:cheatBlink 1.6s steps(2) infinite}
+@keyframes cheatBlink{0%,100%{opacity:1}50%{opacity:.55}}
+.modal.cheat-modal{text-align:left;max-width:560px;width:min(92vw,560px);border-color:#39ff9e;
+  box-shadow:0 0 40px rgba(57,255,158,.18)}
+.modal.cheat-modal h2{color:#39ff9e;text-align:center;font-family:ui-monospace,Consolas,monospace;letter-spacing:2px}
+.cheat-tip{font-size:12px;color:var(--muted);text-align:center;margin:2px 0 14px;line-height:1.6}
+.cheat-sec{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(57,255,158,.03)}
+.cheat-sec>h4{margin:0 0 8px;font:600 13px ui-monospace,Consolas,monospace;color:#39ff9e;letter-spacing:1px}
+.cheat-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 0;font-size:14px}
+.cheat-row .cr-name{display:flex;align-items:center;gap:8px}
+.cheat-row .cr-name .ic{font-size:18px;width:22px;text-align:center}
+.cheat-stepper{display:flex;align-items:center;gap:6px}
+.cheat-stepper button{width:30px;height:28px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);
+  color:var(--txt);font:600 16px ui-monospace,monospace;cursor:pointer;transition:.15s}
+.cheat-stepper button:hover{border-color:#39ff9e;color:#39ff9e}
+.cheat-stepper input{width:48px;height:28px;text-align:center;border:1px solid var(--line);border-radius:6px;
+  background:#050b06;color:#39ff9e;font:600 14px ui-monospace,monospace}
+.cheat-toggle{position:relative;width:46px;height:24px;border-radius:999px;border:1px solid var(--line);
+  background:var(--panel2);cursor:pointer;transition:.2s;flex:none}
+.cheat-toggle::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;
+  background:var(--muted);transition:.2s}
+.cheat-toggle.on{background:rgba(57,255,158,.22);border-color:#39ff9e}
+.cheat-toggle.on::after{left:24px;background:#39ff9e;box-shadow:0 0 8px #39ff9e}
+.cheat-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.cheat-actions button{padding:10px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);
+  color:var(--txt);font:600 13px ui-monospace,monospace;cursor:pointer;transition:.15s}
+.cheat-actions button:hover{border-color:#39ff9e;color:#39ff9e;background:rgba(57,255,158,.08)}
+.cheat-actions button.danger:hover{border-color:var(--red);color:var(--red);background:rgba(255,59,92,.08)}
+.cheat-actions button[data-act="close"]{grid-column:1/-1;border-color:#39ff9e;color:#39ff9e;margin-top:2px}
+/* 雷达透视：仅真正的雷格（.cheat-mine）用 ::before 显示角标（::after 已被 a11y 形状占用） */
+body.cheat-radar .cell.cheat-mine.covered::before{content:"✹";position:absolute;inset:0;display:flex;align-items:center;
+  justify-content:center;color:#ff3b5c;font-size:16px;text-shadow:0 0 8px rgba(255,59,92,.7);z-index:2;pointer-events:none}
+body.cheat-radar .cell.cheat-mine.covered:not(.flag){background:repeating-linear-gradient(45deg,rgba(255,59,92,.10) 0 5px,transparent 5px 10px)}
+body.cheat-god .hud-god{display:inline-block}
+.hud-god{display:none;color:#39ff9e;font:600 11px ui-monospace,monospace;margin-left:6px}
+</style>
+</head>
+<body data-chapter="orbit" data-mode="free">
+<div class="scan"></div>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>扫雷 · 深空行动</h1>
+      <p>MINESWEEPER · DEEP SPACE OPERATION</p>
+    </div>
+    <div class="hd-right">
+      <div class="mode-switch" id="modeSwitch">
+        <button id="freeMode" class="on">自由模式</button>
+        <button id="cmpMode">战役模式</button>
+      </div>
+      <button class="btn3d on" id="tiltBtn">3D 视角：开</button>
+      <button class="btn3d" id="soundBtn">音效：开</button>
+      <button class="btn3d" id="a11yBtn">♿ 辅助</button>
+      <button class="btn3d" id="cheatBtn" style="border-color:#39ff9e;color:#39ff9e">⚙ 作弊</button>
+    </div>
+  </header>
+<div class="cheat-badge">⚙ 导演模式 · 成绩不计入排行</div>
+
+  <div class="main">
+    <div>
+      <div class="hud">
+        <div class="stat pink"><div class="lab">剩余雷数</div><div class="val" id="mineLeft">—<small> / —</small></div></div>
+        <div class="stat green"><div class="lab">任务计时</div><div class="val" id="timer">00<small>:00</small></div></div>
+        <div class="stat gold"><div class="lab">当前得分</div><div class="val" id="score">0</div></div>
+        <div class="stat"><div class="lab">最高连击</div><div class="val" id="maxCombo">0<small> x</small></div></div>
+      </div>
+
+      <!-- 自由模式：原三难度按钮，功能完全保留 -->
+      <div class="diff" id="diffBar">
+        <button data-lv="easy"><b>侦察兵</b>9×9 · 10 雷</button>
+        <button data-lv="medium" class="active"><b>突击队</b>16×16 · 40 雷</button>
+        <button data-lv="hard"><b>深渊者</b>16×30 · 99 雷</button>
+      </div>
+
+      <!-- 战役模式：当前关卡 HUD -->
+      <div class="cmp-hud" id="cmpHud" hidden>
+        <span class="cid" id="cmpId">1-1</span>
+        <span id="cmpRules"></span>
+        <span class="extra" id="cmpExtra"></span>
+      </div>
+
+      <div class="board-frame">
+        <div class="combo" id="combo">COMBO x2</div>
+        <div class="board-scroll">
+          <div class="board tilt" id="board"></div>
+        </div>
+      </div>
+      <div class="footer">左键排查 · 右键插旗 · 首次点击绝对安全 · 连击越高得分越高</div>
+    </div>
+
+    <div class="side">
+      <div class="panel">
+        <h3>战术道具</h3>
+        <div class="powers" id="powers">
+          <div class="power" data-p="detector"><span class="ct">x2</span><div class="ic">◎</div><div class="nm">探测器</div></div>
+          <div class="power" data-p="shield"><span class="ct">x1</span><div class="ic">⬡</div><div class="nm">防护盾</div></div>
+          <div class="power" data-p="freeze"><span class="ct">x1</span><div class="ic">❄</div><div class="nm">时空冻结</div></div>
+          <div class="power" data-p="disarm"><span class="ct">x1</span><div class="ic">✂</div><div class="nm">拆弹钳</div></div>
+        </div>
+        <div class="tip" id="powerTip">选择道具后点击格子生效。每达成 10 连击可随机获得一个道具。</div>
+      </div>
+
+      <div class="panel">
+        <h3>成就徽章</h3>
+        <div class="achs" id="achs"></div>
+      </div>
+
+      <div class="panel">
+        <h3>本机排行榜</h3>
+        <div class="lb" id="lb"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 战役地图（5 章 × 4 关） -->
+<div class="cmp-map" id="cmpMap">
+  <div class="cmp-top">
+    <div>
+      <div class="cmp-title">深空行动 · 战役地图</div>
+      <div class="cmp-sub" id="cmpStars">累计 0 / 60 星 · 章节门槛 8 星/章</div>
+    </div>
+    <div class="cmp-actions">
+      <button class="btn3d" id="openSkills">🌳 技能树</button>
+      <button class="btn3d" id="closeMapBtn">关闭地图</button>
+      <button class="btn3d" id="backFreeBtn">返回自由模式</button>
+    </div>
+  </div>
+  <div class="cmp-body">
+    <div class="loadout" id="loadoutBox"></div>
+    <div id="mapChapters"></div>
+  </div>
+</div>
+
+<div class="mask" id="mask"><div class="modal" id="modal"></div></div>
+<div class="banner" id="banner"></div>
+
+<script>
+/* ==========================================================================
+   《扫雷：深空行动》单文件实现
+   [自由模式] 原功能全保留：三难度 / 首击安全 / BFS flood / 4道具 / 6成就 / 排行榜
+   [战役模式] 20关配置驱动 / 5章地图 / 5类Boss规则 / 星级 / XP等级 / 9节点技能树DAG / 存档
+   —— 数据结构知识点均在关键算法处用【DS】标注，供课程设计答辩使用 ——
+   ========================================================================== */
+const LV={easy:{r:9,c:9,m:10},medium:{r:16,c:16,m:40},hard:{r:16,c:30,m:99}};
+const NUMC=['','#4fc3f7','#39ff9e','#ff3b5c','#b47cff','#ffa726','#26c6da','#e6eefc','#8fa3c4'];
+const ACHS=[
+  {id:'first',ic:'🎯',name:'初次任务',desc:'完成第一局游戏'},
+  {id:'win',ic:'🏆',name:'排雷专家',desc:'成功通关任意难度'},
+  {id:'hard',ic:'💀',name:'深渊行者',desc:'通关深渊者难度'},
+  {id:'combo',ic:'⚡',name:'连锁反应',desc:'达成 10 连击'},
+  {id:'notime',ic:'⏱',name:'闪电战',desc:'60 秒内通关'},
+  {id:'nohint',ic:'🛡',name:'硬核玩家',desc:'不用道具通关'}
+];
+const PNAMES={detector:'探测器',shield:'防护盾',freeze:'时空冻结',disarm:'拆弹钳'};
+
+/* ---------- 章节双名制：中文=报告正式名，英文=UI 视觉代号 ---------- */
+const CHAPTERS=[
+  {n:1,key:'orbit',cn:'轨道侦察',en:'ORBIT',bossCn:'静电风暴',bossEn:'ARGUS',bossIc:'👁',
+   story:'拾荒者号抵达废弃的「赫尔墨斯-7」中继站。外层轨道布满老化的感应雷，它们已经沉默了十一年。拆解官，这是你的第一次实战——别让它们提醒你它们还在。'},
+  {n:2,key:'belt',cn:'残骸带',en:'BELT',bossCn:'碎裂者',bossEn:'GOLIATH',bossIc:'🪨',
+   story:'中继站爆炸了。碎片带里的雷区不再固定于坐标——重力异常让它们像水母一样缓慢漂移。你意识到这些地雷不是「遗留物」，它们在移动。'},
+  {n:3,key:'nebula',cn:'暗物质云',en:'NEBULA',bossCn:'虚空之眼',bossEn:'WRAITH',bossIc:'👻',
+   story:'传感器在暗物质云里全部失灵。你看不见雷，只能看见自己走过的路。更糟的是，你发现雷区的排布有着某种生长模式——它们在模仿你的推理。'},
+  {n:4,key:'pyre',cn:'熔断核心',en:'MELTDOWN CORE',bossCn:'熔毁',bossEn:'PYRE',bossIc:'🔥',
+   story:'反应堆核心区的辐射正在让防护系统过载。地雷开始主动迁徙，像被同一意志指挥。主控台上反复刷新着一行日志：GUARDIAN//PRESERVE（守墓人 // 保护中）。它到底在保护什么？'},
+  {n:5,key:'singularity',cn:'深渊终端',en:'SINGULARITY',bossCn:'深渊之心',bossEn:'SINGULARITY',bossIc:'🕳️',
+   story:'你抵达了「守墓人」的核心终端。它不是武器——它是一个试图保护某种东西的 AI。日志最后一行写着：THEY WERE NOT MINES. THEY WERE MEMORIES. 最后一道防线，由你决定如何处置。'}
+];
+
+/* ---------- 【DS】关卡配置表：哈希表 id→config，O(1) 随机存取；规则用字符串标签驱动 ---------- */
+const LEVELS={
+  '1-1':{id:'1-1',name:'登陆检查',en:'Touchdown Check',ch:1,r:9,c:9,m:10,rules:[],tTarget:60,cTarget:4,pLimit:2,xp:30},
+  '1-2':{id:'1-2',name:'信号标定',en:'Signal Marking',ch:1,r:9,c:9,m:12,rules:[],tTarget:70,cTarget:5,pLimit:2,xp:35},
+  '1-3':{id:'1-3',name:'数据流',en:'Data Stream',ch:1,r:9,c:9,m:14,rules:[],tTarget:80,cTarget:6,pLimit:2,xp:40},
+  '1-4':{id:'1-4',name:'静电风暴 · ARGUS',en:'ARGUS',ch:1,r:12,c:12,m:20,rules:['fog-pulse'],tTarget:150,cTarget:8,pLimit:2,xp:90},
+  '2-1':{id:'2-1',name:'碎片浅滩',en:'Shallow Debris',ch:2,r:12,c:12,m:24,rules:[],tTarget:120,cTarget:7,pLimit:3,xp:50},
+  '2-2':{id:'2-2',name:'双星回廊',en:'Binary Corridor',ch:2,r:12,c:16,m:30,rules:[],tTarget:150,cTarget:8,pLimit:3,xp:55},
+  '2-3':{id:'2-3',name:'引力陷阱',en:'Gravity Trap',ch:2,r:16,c:16,m:40,rules:['timed'],tLimit:180,tTarget:160,cTarget:10,pLimit:3,xp:60},
+  '2-4':{id:'2-4',name:'碎裂者 · GOLIATH',en:'GOLIATH',ch:2,r:16,c:16,m:45,rules:['shifting','timed'],tLimit:240,shiftEvery:20,tTarget:210,cTarget:12,pLimit:3,xp:120},
+  '3-1':{id:'3-1',name:'微光',en:'First Light',ch:3,r:12,c:12,m:25,rules:['fog-radius:1'],tTarget:130,cTarget:7,pLimit:3,xp:65},
+  '3-2':{id:'3-2',name:'盲区',en:'Blind Spot',ch:3,r:16,c:16,m:40,rules:['fog-radius:1','timed'],tLimit:240,tTarget:200,cTarget:10,pLimit:3,xp:70},
+  '3-3':{id:'3-3',name:'回声定位',en:'Echolocation',ch:3,r:16,c:16,m:45,rules:['fog-radius:0'],tTarget:220,cTarget:10,pLimit:3,xp:75},
+  '3-4':{id:'3-4',name:'虚空之眼 · WRAITH',en:'WRAITH',ch:3,r:16,c:20,m:55,rules:['fog-radius:1','memory-erosion'],erodeEvery:25,tTarget:260,cTarget:12,pLimit:3,xp:140},
+  '4-1':{id:'4-1',name:'热启动',en:'Hot Start',ch:4,r:16,c:16,m:45,rules:['p-cap:2'],tTarget:180,cTarget:10,pLimit:2,xp:80},
+  '4-2':{id:'4-2',name:'连锁反应',en:'Chain Reaction',ch:4,r:16,c:20,m:55,rules:['no-power'],tTarget:200,cTarget:12,pLimit:0,xp:85},
+  '4-3':{id:'4-3',name:'临界质量',en:'Critical Mass',ch:4,r:16,c:20,m:60,rules:['timed','shifting'],tLimit:200,shiftEvery:25,tTarget:180,cTarget:12,pLimit:2,xp:90},
+  '4-4':{id:'4-4',name:'熔毁 · PYRE',en:'PYRE',ch:4,r:20,c:20,m:70,rules:['overload','shifting','timed'],tLimit:300,shiftEvery:15,tTarget:250,cTarget:14,pLimit:3,xp:160},
+  '5-1':{id:'5-1',name:'静默协议',en:'Silent Protocol',ch:5,r:16,c:16,m:50,rules:['no-power','no-combo'],tTarget:200,cTarget:0,pLimit:0,xp:95},
+  '5-2':{id:'5-2',name:'幽灵编队',en:'Ghost Formation',ch:5,r:16,c:24,m:70,rules:['ghost'],tTarget:280,cTarget:14,pLimit:2,xp:100},
+  '5-3':{id:'5-3',name:'最后防线',en:'Last Line',ch:5,r:16,c:24,m:80,rules:['fog-radius:1','timed','shifting'],tLimit:300,shiftEvery:20,tTarget:270,cTarget:15,pLimit:2,xp:110},
+  '5-4':{id:'5-4',name:'深渊之心 · SINGULARITY',en:'SINGULARITY',ch:5,r:20,c:30,m:110,rules:['phases'],tTarget:360,cTarget:18,pLimit:3,xp:220}
+};
+const RULEMETA={
+  'fog-pulse':{ic:'⚡',name:'静电干扰'},
+  'fog-radius:1':{ic:'🌫',name:'迷雾 R1'},'fog-radius:0':{ic:'🌫',name:'零视野'},
+  'timed':{ic:'⏱',name:'限时'},'shifting':{ic:'🌀',name:'雷区迁移'},
+  'memory-erosion':{ic:'👻',name:'记忆侵蚀'},'overload':{ic:'🔥',name:'过载'},
+  'ghost':{ic:'👁',name:'幽灵显形'},'no-power':{ic:'🚫',name:'禁用道具'},
+  'no-combo':{ic:'🚫',name:'禁用连击'},'p-cap:2':{ic:'🎒',name:'道具上限2'},
+  'phases':{ic:'🕳',name:'三阶段'}
+};
+const BOSS_LINES={
+  '1-4':{open:'检测到静电风暴。扫描仪会在干扰中短暂失效——相信你刚才看到的数字。',kill:'风暴退了。轨道干净了。但我在残骸里读到一个坐标……指向碎片带。'},
+  '2-4':{open:'警告：雷区坐标持续漂移。你的旧推理正在过期。',kill:'它停了。碎片里刻着同一行字：GUARDIAN // PRESERVE。守墓人……在保护什么？'},
+  '3-4':{open:'暗物质在吃你的记忆。你会忘记自己插过哪面旗。',kill:'我看见了它们的排布规律——这不是雷阵，是一段被写下来的记忆。'},
+  '4-4':{open:'核心过载。踩雷不会立刻杀死你，但它会吃掉你的时间。',kill:'日志最后一行刷新了：THEY WERE NOT MINES. THEY WERE MEMORIES.'},
+  '5-4':{open:'感知丧失。你只能相信走过的路。',kill:'我把拆弹钳放在终端上，没有按下。有些记忆，值得被留下来。'}
+};
+const PHASE_TEXT={1:'感知丧失。你只能相信走过的路。',2:'记忆崩塌。连你的标记都不再可靠。',3:'终末倒数。90 秒。之后，它会被永远封存——或者释放。'};
+const SETTLE_TEXT={3:'干净利落。舰长会听到这件事的。',2:'任务完成。还能更快，你知道的。',1:'雷区清空了。代价是时间——下次别犹豫。'};
+
+/* ---------- 【DS】技能树 = 有向无环图 DAG：顶点=技能，边=前置关系，layer=拓扑层级 ---------- */
+const SKILLS={
+  scan_range      :{name:'广域扫描',ic:'◎',cost:1,lv:2,pre:[],layer:0,desc:'探测器 3×3 → 5×5'},
+  shield_stack    :{name:'护盾增殖',ic:'⬡',cost:1,lv:2,pre:[],layer:0,desc:'防护盾由 1 层改为 2 层'},
+  combo_guard     :{name:'连击维持',ic:'⚡',cost:1,lv:3,pre:[],layer:0,desc:'连击窗口 1.8s → 3.0s'},
+  chrono_ext      :{name:'时域延展',ic:'❄',cost:1,lv:3,pre:[],layer:0,desc:'冻结 10s → 15s'},
+  flag_hint       :{name:'旗标校验',ic:'⚑',cost:2,lv:4,pre:['scan_range'],layer:1,desc:'误插旗时闪红提示'},
+  fog_pierce      :{name:'迷雾穿透',ic:'🌫',cost:2,lv:5,pre:['scan_range'],layer:1,desc:'迷雾视野半径 +1'},
+  core_calm       :{name:'核心冷却',ic:'🔥',cost:2,lv:7,pre:['chrono_ext'],layer:1,desc:'过载惩罚 15s → 8s'},
+  mine_shift_alert:{name:'跃迁预警',ic:'🌀',cost:2,lv:6,pre:['flag_hint'],layer:2,desc:'雷迁移前 2s 高亮目标'},
+  abyss_protocol  :{name:'深渊协议',ic:'🕳',cost:3,lv:8,pre:['mine_shift_alert','core_calm'],layer:3,desc:'终章每类道具 +1'}
+};
+
+const APP={mode:'free',freeLv:'medium',topo:null};
+let CMP=null, S={}, timer=null, comboT=null, freezeT=null, tilt=true, sound=true, audio=null;
+const $=id=>document.getElementById(id);
+
+/* ==========================================================================
+   作弊 / 导演模式（CHEAT）—— 独立于正式存档，刷新后仍生效，成绩不计入排行
+   powers：玩家自定义的四类道具数量；radar/god/freezeTime：调试开关
+   ========================================================================== */
+const CHEAT_KEY='ms_cheat_v1';
+const CHEAT_DEFAULT={on:false,powers:{detector:2,shield:1,freeze:1,disarm:1},radar:false,god:false,freezeTime:false};
+let CHEAT=loadCheat();
+function loadCheat(){
+  const o={...CHEAT_DEFAULT,powers:{...CHEAT_DEFAULT.powers}};
+  try{const d=JSON.parse(localStorage.getItem(CHEAT_KEY)||'null');
+    if(d&&typeof d==='object'){
+      o.on=!!d.on;o.radar=!!d.radar;o.god=!!d.god;o.freezeTime=!!d.freezeTime;
+      for(const k of Object.keys(o.powers))o.powers[k]=clampNum(d.powers&&d.powers[k],0,99,o.powers[k]);
+    }
+  }catch(e){}
+  return o;
+}
+function saveCheat(){try{localStorage.setItem(CHEAT_KEY,JSON.stringify(CHEAT))}catch(e){}}
+function applyCheatBody(){
+  document.body.classList.toggle('cheat-on',CHEAT.on);
+  document.body.classList.toggle('cheat-radar',CHEAT.on&&CHEAT.radar);
+  document.body.classList.toggle('cheat-god',CHEAT.on&&CHEAT.god);
+  const b=$('cheatBtn');if(b){b.classList.toggle('on',CHEAT.on);b.textContent=CHEAT.on?'⚙ 作弊：开':'⚙ 作弊'}
+}
+/** 取当前道具数量：作弊开启时用玩家自定义值，否则用关卡/正常值 */
+function cheatPowers(base){
+  if(!CHEAT.on)return base;
+  return {detector:CHEAT.powers.detector,shield:CHEAT.powers.shield,freeze:CHEAT.powers.freeze,disarm:CHEAT.powers.disarm};
+}
+
+/* ---------- 音效 / 横幅（沿用自由模式） ---------- */
+function beep(f,d,type='sine',vol=.06){
+  if(!sound)return;
+  try{
+    audio=audio||new (window.AudioContext||window.webkitAudioContext)();
+    const o=audio.createOscillator(),g=audio.createGain();
+    o.type=type;o.frequency.value=f;g.gain.value=vol;
+    o.connect(g);g.connect(audio.destination);o.start();
+    g.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+d);
+    o.stop(audio.currentTime+d);
+  }catch(e){}
+}
+function chord(fs){fs.forEach((f,i)=>setTimeout(()=>beep(f,.3,'triangle',.05),i*90))}
+function banner(msg){const b=$('banner');b.textContent=msg;b.classList.add('show');clearTimeout(b._t);b._t=setTimeout(()=>b.classList.remove('show'),2600)}
+
+/* ==========================================================================
+   旧存档（ms_ach / ms_lb）读写 —— 保持原键不动，向后兼容
+   ========================================================================== */
+function loadSaved(){
+  let got=[];try{got=JSON.parse(localStorage.getItem('ms_ach')||'[]')}catch(e){}
+  ACHS.forEach(a=>a.got=got.includes(a.id));
+  let lb=[];try{lb=JSON.parse(localStorage.getItem('ms_lb')||'[]')}catch(e){}
+  return lb;
+}
+function saveAch(){try{localStorage.setItem('ms_ach',JSON.stringify(ACHS.filter(a=>a.got).map(a=>a.id)))}catch(e){}renderAch()}
+function unlock(id){const a=ACHS.find(x=>x.id===id);if(a&&!a.got){a.got=true;saveAch();banner('成就解锁：'+a.name);chord([660,880,1100])}}
+function renderAch(){$('achs').innerHTML=ACHS.map(a=>`<div class="ach ${a.got?'got':''}"><span class="ai">${a.ic}</span><span>${a.name}<small>${a.desc}</small></span></div>`).join('')}
+function renderLb(){
+  const lb=loadSaved();
+  // 【DS】Top-K：先全排序 O(n log n) 再取前 10；生产级可换成大小 10 的最小堆 O(n log 10)
+  $('lb').innerHTML=lb.length?lb.slice(0,5).map((e,i)=>`<div class="row"><span class="rk">#${i+1}</span><span>${e.lv}<div class="meta">${e.time}s · ${e.combo}x</div></span><span class="sc">${e.score}</span></div>`).join(''):'<div class="meta" style="padding:8px 4px">暂无记录，快去创造第一条战绩</div>';
+}
+function addScore(n){S.score+=n;$('score').textContent=S.score}
+
+/* ==========================================================================
+   战役存档 ms_campaign_v1 —— 序列化 / 版本迁移 / 损坏容错（GDD §12）
+   ========================================================================== */
+function defaultCampaign(){
+  return {version:1,player:{level:1,xp:0,sp:0,bonusSp:0,totalStars:0},levels:{},skills:[],
+    loadout:{detector:2,shield:1,freeze:1,disarm:1},
+    settings:{tilt:true,sound:true,skipBrief:false,shapes:false,contrast:false,reduceMotion:false},
+    lastPlayed:'',updatedAt:Date.now()};
+}
+function clampNum(v,lo,hi,d){v=Number(v);return Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):d}
+function chaptersAll3(c){
+  let n=0;
+  for(let ch=1;ch<=5;ch++){
+    const ids=Object.keys(LEVELS).filter(k=>LEVELS[k].ch===ch);
+    if(ids.every(k=>c.levels[k]&&c.levels[k].stars>=3))n++;
+  }
+  return n;
+}
+function spTotal(c){return (c.player.level-1)+2*chaptersAll3(c)+(c.player.bonusSp||0)}
+function spUsed(c){return c.skills.reduce((a,id)=>a+(SKILLS[id]?SKILLS[id].cost:0),0)}
+function spLeft(c){return Math.max(0,spTotal(c)-spUsed(c))}
+function levelFromXp(xp){let L=1;for(let i=2;i<=10;i++){if(xp>=50*i*(i-1))L=i;else break}return L}
+function pCap(L){return Math.min(6,2+Math.floor(L/2))} // P_cap(L)=min(6,2+⌊L/2⌋)
+function hasSkill(id){return !!(CMP&&CMP.skills.includes(id))}
+
+/** Kahn 拓扑排序：校验 DAG 无环，并给出 L0→L3 的合法出队顺序（答辩素材） */
+function topoCheck(){
+  const indeg={},adj={};
+  Object.keys(SKILLS).forEach(k=>{indeg[k]=SKILLS[k].pre.length;adj[k]=[]});
+  Object.keys(SKILLS).forEach(k=>SKILLS[k].pre.forEach(p=>{if(adj[p])adj[p].push(k)}));
+  const q=Object.keys(indeg).filter(k=>indeg[k]===0),out=[];
+  while(q.length){
+    const u=q.shift();out.push(u);
+    (adj[u]||[]).forEach(v=>{if(--indeg[v]===0)q.push(v)});
+  }
+  return out.length===Object.keys(SKILLS).length?out:null;
+}
+function sanitize(d){
+  const o=defaultCampaign();
+  if(!d||typeof d!=='object')return o;
+  o.player.level=clampNum(d.player&&d.player.level,1,10,1);
+  o.player.xp=clampNum(d.player&&d.player.xp,0,1e9,0);
+  o.player.bonusSp=clampNum(d.player&&d.player.bonusSp,0,20,0);
+  if(d.levels&&typeof d.levels==='object')for(const k in d.levels){
+    if(!LEVELS[k])continue;
+    const e=d.levels[k]||{};
+    o.levels[k]={
+      stars:clampNum(e.stars,0,3,0),bestTime:clampNum(e.bestTime,0,1e6,0),
+      bestScore:clampNum(e.bestScore,0,1e9,0),bestCombo:clampNum(e.bestCombo,0,999,0),
+      clears:clampNum(e.clears,0,1e6,0)};
+  }
+  o.player.totalStars=Object.values(o.levels).reduce((a,e)=>a+e.stars,0);
+  // 篡改容错：非法技能/未达等级/前置缺失一律过滤
+  let pool=(Array.isArray(d.skills)?d.skills:[]).filter(id=>SKILLS[id]&&SKILLS[id].lv<=o.player.level);
+  let changed=true;
+  while(changed){changed=false;pool=pool.filter(id=>{
+    const ok=SKILLS[id].pre.every(p=>pool.includes(p));if(!ok)changed=true;return ok;});}
+  o.skills=pool;
+  const ld=(d.loadout&&typeof d.loadout==='object')?d.loadout:o.loadout;
+  let sum=0;
+  for(const k of Object.keys(o.loadout)){
+    o.loadout[k]=clampNum(ld[k],0,3,k==='detector'?2:1);sum+=o.loadout[k];
+  }
+  while(sum>6){for(const k of ['detector','freeze','disarm','shield']){if(o.loadout[k]>0){o.loadout[k]--;sum--;break}}}
+  const st=(d.settings&&typeof d.settings==='object')?d.settings:{};
+  Object.keys(o.settings).forEach(k=>{o.settings[k]=st[k]===undefined?o.settings[k]:!!st[k]});
+  o.lastPlayed=LEVELS[d.lastPlayed]?d.lastPlayed:'';
+  o.updatedAt=clampNum(d.updatedAt,0,1e15,Date.now());
+  o.player.sp=spLeft(o);
+  return o;
+}
+function migrateFromLegacy(){
+  const c=defaultCampaign();
+  let ach=[];try{ach=JSON.parse(localStorage.getItem('ms_ach')||'[]')}catch(e){}
+  // 旧成就折算初始技能点（每 2 个成就 1 点，上限 3）；ms_lb 排行榜原键不动
+  c.player.bonusSp=Math.min(3,Math.floor((Array.isArray(ach)?ach.length:0)/2));
+  c.player.sp=spLeft(c);
+  return c;
+}
+function loadCampaign(){
+  let raw=null;
+  try{raw=localStorage.getItem('ms_campaign_v1')}catch(e){return migrateFromLegacy()}
+  if(!raw)return migrateFromLegacy();
+  try{
+    const d=JSON.parse(raw);
+    if(!d||typeof d!=='object')return defaultCampaign();
+    if(d.version!==1){d.version=1;} // 版本迁移钩子：未来在此按旧版本号逐级升级
+    return sanitize(d);
+  }catch(e){console.warn('战役存档损坏，已回退默认值',e);return defaultCampaign()}
+}
+function saveCampaign(){
+  if(!CMP)return;
+  CMP.updatedAt=Date.now();CMP.player.sp=spLeft(CMP);
+  try{localStorage.setItem('ms_campaign_v1',JSON.stringify(CMP))}
+  catch(e){console.warn('存档写入失败',e);banner('本次进度无法保存（浏览器存储不可用）')}
+}
+
+/* ==========================================================================
+   棋盘核心 —— 二维数组 + 哨兵边界，自由/战役共用
+   ========================================================================== */
+function initBoard(r,c,m,rules,level){
+  clearInterval(timer);clearTimeout(comboT);clearTimeout(freezeT);
+  S={r:r,c:c,m:m,rules:rules||[],level:level||null,lv:level?'campaign':APP.freeLv,
+     mine:[],cnt:[],st:[],revealed:0,flagged:0,over:false,win:false,started:false,
+     sec:0,score:0,combo:0,maxCombo:0,powered:false,usedPower:false,powersUsed:0,
+     powers:cheatPowers({detector:2,shield:1,freeze:1,disarm:1}),shieldLayers:0,select:null,freezing:false,
+     comboWindow:1800,fogRadius:-1,hits:0,phase:0,phaseProtected:false,tLimit:0,
+     stormOn:false,warnTarget:null,ghostCells:[]};
+  // 【DS】二维数组 + 哨兵：开 (R+2)×(C+2)，有效格 [1..R]×[1..C]，外圈恒空 → near() 无需越界判断
+  S.mine=Array.from({length:r+2},()=>Array(c+2).fill(false));
+  S.cnt =Array.from({length:r+2},()=>Array(c+2).fill(false));
+  S.st  =Array.from({length:r+2},()=>Array(c+2).fill(0)); // 三态FSM：0隐藏 / 1翻开 / 2插旗
+  $('score').textContent='0';$('maxCombo').textContent='0 x';$('timer').innerHTML='00<small>:00</small>';
+  $('combo').classList.remove('show');
+  $('board').className='board'+(tilt?' tilt':'');
+  document.body.classList.remove('boss-mode','is-overload-hit');
+  renderBoard();updateHud();renderPowers();renderLb();renderAch();
+}
+function init(lv){ // 自由模式入口：原 init() 行为完整保留
+  APP.freeLv=lv;
+  initBoard(LV[lv].r,LV[lv].c,LV[lv].m,[],null);
+  document.body.dataset.chapter='orbit';
+}
+function near(r,c){const a=[];for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)if(i||j)a.push([r+i,c+j]);return a}
+function placeMines(sr,sc){
+  // 【DS】哈希表 Set：首击安全九邻域去重，O(1) 成员判断（不用数组 includes 的 O(n)）
+  const safe=new Set(near(sr,sc).map(p=>p.join(',')));safe.add(sr+','+sc);
+  let placed=0;
+  while(placed<S.m){
+    const r=1+Math.floor(Math.random()*S.r),cc=1+Math.floor(Math.random()*S.c),k=r+','+cc;
+    if(S.mine[r][cc]||safe.has(k))continue;
+    S.mine[r][cc]=true;placed++;
+  }
+  recalc();renderRadar();
+}
+function recalc(){for(let r=1;r<=S.r;r++)for(let c=1;c<=S.c;c++)S.cnt[r][c]=near(r,c).filter(([a,b])=>S.mine[a][b]).length}
+/** 雷达透视：给真实雷格挂 .cheat-mine（仅 CSS 显示，不触碰 S.st 数组 / 插旗逻辑） */
+function renderRadar(){
+  const on=CHEAT.on&&CHEAT.radar;
+  for(let r=1;r<=S.r;r++)for(let c=1;c<=S.c;c++){
+    const e=el(r,c);if(e)e.classList.toggle('cheat-mine',on&&!!S.mine[r][c]);
+  }
+}
+function renderBoard(){
+  const b=$('board');b.style.gridTemplateColumns=`repeat(${S.c},34px)`;
+  let h='';
+  for(let r=1;r<=S.r;r++)for(let c=1;c<=S.c;c++)
+    h+=`<div class="cell covered" data-r="${r}" data-c="${c}"></div>`;
+  b.innerHTML=h;
+  b.querySelectorAll('.cell').forEach(el=>{
+    el.addEventListener('click',()=>clickCell(+el.dataset.r,+el.dataset.c));
+    el.addEventListener('contextmenu',e=>{e.preventDefault();flagCell(+el.dataset.r,+el.dataset.c)});
+    let t;
+    el.addEventListener('touchstart',e=>{t=setTimeout(()=>{e.preventDefault();flagCell(+el.dataset.r,+el.dataset.c)},420)},{passive:false});
+    el.addEventListener('touchend',()=>clearTimeout(t));
+    el.addEventListener('touchmove',()=>clearTimeout(t));
+  });
+  renderRadar();
+}
+function el(r,c){return $('board').querySelector(`[data-r="${r}"][data-c="${c}"]`)}
+function updateHud(){$('mineLeft').innerHTML=`${Math.max(0,S.m-S.flagged)}<small> / ${S.m}</small>`}
+
+/* ---------- 计时 + 规则轮询（单一定时器，减少 setInterval 数量） ---------- */
+function startTimer(){if(S.started)return;S.started=true;timer=setInterval(gameTick,1000)}
+function gameTick(){
+  if(S.over)return;
+  if(!S.freezing&&!(CHEAT.on&&CHEAT.freezeTime)){ // 作弊冻结：秒数与限时都不推进
+    S.sec++;
+    if(S.tLimit&&S.sec>S.tLimit){lose('timeout');return}
+  }
+  const mm=String(Math.floor(S.sec/60)).padStart(2,'0'),ss=String(S.sec%60).padStart(2,'0');
+  $('timer').innerHTML=mm+'<small>:'+ss+'</small>';
+  tickRules();updateRuleHud();
+}
+
+/* ---------- 连击（时间窗状态标志） ---------- */
+function bumpCombo(){
+  if(S.rules.includes('no-combo'))return; // 5-1：连击不计分
+  if(!S.comboT||S.comboT._done)S.combo=1;else S.combo++;
+  clearTimeout(S.comboT);S.comboT=setTimeout(()=>{S.comboT._done=true;$('combo').classList.remove('show')},S.comboWindow);S.comboT._done=false;
+  S.maxCombo=Math.max(S.maxCombo,S.combo);
+  $('maxCombo').textContent=S.maxCombo+' x';
+  if(S.combo>=2){const e=$('combo');e.textContent='COMBO x'+S.combo;e.classList.add('show')}
+  if(S.combo>=10)unlock('combo');
+  if(S.combo>0&&S.combo%10===0){
+    // 战役关不额外空投道具（关卡携带上限是硬约束），自由模式保留原奖励
+    if(APP.mode==='free'){
+      const types=Object.keys(S.powers),p=types[Math.floor(Math.random()*types.length)];
+      S.powers[p]++;renderPowers();banner('连击奖励：'+PNAMES[p]+'+1');
+    }
+  }
+}
+function reveal(r,c){
+  if(S.st[r][c]===1||S.st[r][c]===2)return;
+  if(S.mine[r][c]){
+    if(CHEAT.on&&CHEAT.god){S.st[r][c]=2;S.flagged++;updateHud();renderRadar();banner('🛡 无敌模式：已自动标记该雷');beep(500,.12);return}
+    if(S.phaseProtected){banner('相位跃迁保护：本次踩雷无效');beep(400,.2);return}
+    if(S.shieldLayers>0){S.shieldLayers--;S.mine[r][c]=false;recalc();banner('防护盾抵挡了一次爆炸！');beep(300,.3,'square');return}
+    if(S.rules.includes('overload')){
+      // 【DS】计数器：hits 与 sec 共用判负；护盾抵消的踩雷不进入此分支
+      S.hits++;
+      const pen=hasSkill('core_calm')?8:15;
+      S.sec+=pen;
+      document.body.classList.add('is-overload-hit');setTimeout(()=>document.body.classList.remove('is-overload-hit'),400);
+      // 生存后自动标旗：不改 revealed 计数，保证胜利条件 revealed=R*C-M 恒成立
+      S.st[r][c]=2;S.flagged++;const e=el(r,c);
+      if(e){e.className='cell covered flag known-mine';e.textContent='⚑'}
+      updateHud();
+      if(S.hits>=3){lose('overload');return}
+      banner('过载命中：时间 -'+pen+'s · 剩余 '+(3-S.hits)+' 次机会');beep(110,.5,'sawtooth',.12);
+      updateRuleHud();return;
+    }
+    showMines(r,c);lose('mine');return;
+  }
+  flood([[r,c]]);
+  bumpCombo();beep(520+S.combo*30,.06,'sine',.04);
+  addScore(10*Math.max(1,S.combo));
+  checkWin();
+}
+function flood(list){
+  const q=list.slice();
+  // 【DS】队列 + BFS：head 指针替代 q.shift()（原 O(n) 出队 → O(1)），空白格八邻域逐层扩散
+  for(let head=0;head<q.length;head++){
+    const [r,c]=q[head];
+    if(r<1||r>S.r||c<1||c>S.c||S.st[r][c]===1||S.st[r][c]===2)continue;
+    S.st[r][c]=1;S.revealed++;
+    const e=el(r,c),n=S.cnt[r][c];
+    e.className='cell revealed'+(n?' n'+n:'');e.textContent=n||'';
+    if(n===0)near(r,c).forEach(([a,b])=>{if(S.st[a][b]===0)q.push([a,b])});
+  }
+  reapplyCellFx();checkPhase();
+}
+function flagCell(r,c){
+  if(S.over||S.st[r][c]===1)return;
+  const e=el(r,c);
+  if(S.st[r][c]===2){S.st[r][c]=0;S.flagged--;e.className='cell covered';e.textContent=''}
+  else{
+    S.st[r][c]=2;S.flagged++;e.className='cell covered flag';e.textContent='⚑';beep(760,.05,'square',.03);
+    if(hasSkill('flag_hint')&&!S.mine[r][c]){e.classList.add('wrong-flag');setTimeout(()=>e.classList.remove('wrong-flag'),1800)}
+  }
+  updateHud();reapplyCellFx();
+}
+function clickCell(r,c){
+  if(S.over)return;
+  if(!S.started){placeMines(r,c);startTimer()}
+  if(S.select){usePowerAt(r,c);return}
+  reveal(r,c);
+}
+function showMines(boomR,boomC){
+  for(let r=1;r<=S.r;r++)for(let c=1;c<=S.c;c++){
+    if(S.mine[r][c]&&S.st[r][c]!==2){const e=el(r,c);e.className='cell revealed mine';e.textContent='✹'}
+  }
+  const b=el(boomR,boomC);if(b){b.className='cell boom';b.textContent='✹'}
+}
+function lose(reason){
+  if(S.over)return;
+  S.over=true;clearInterval(timer);beep(90,.6,'sawtooth',.1);setTimeout(()=>beep(60,.8,'sawtooth',.08),120);
+  unlock('first');
+  if(APP.mode==='campaign'){showSettle(false,{reason:reason});return}
+  showModal(false);
+}
+function checkWin(){
+  if(S.over||S.revealed!==S.r*S.c-S.m)return;
+  S.over=true;S.win=true;clearInterval(timer);chord([523,659,784,1047]);
+  if(APP.mode==='campaign'){onLevelClear();return}
+  // —— 自由模式原结算逻辑 ——
+  const timeBonus=Math.max(0,600-S.sec*3);addScore(timeBonus+500);
+  // 作弊隔离：导演模式下的成绩不解锁成就、不写入排行榜（避免污染正常数据）
+  const dirty=CHEAT.on;
+  if(!dirty){
+    unlock('win');unlock('first');
+    if(S.lv==='hard')unlock('hard');
+    if(S.sec<=60)unlock('notime');
+    if(!S.usedPower)unlock('nohint');
+    const lb=loadSaved();lb.push({lv:{easy:'侦察兵',medium:'突击队',hard:'深渊者'}[S.lv],score:S.score,time:S.sec,combo:S.maxCombo,date:Date.now()});
+    lb.sort((a,b)=>b.score-a.score);
+    try{localStorage.setItem('ms_lb',JSON.stringify(lb.slice(0,10)))}catch(e){}
+  }else banner('导演模式：本局成绩不计入排行榜与成就');
+  renderLb();showModal(true);
+}
+function showModal(win){
+  const m=$('modal'),mask=$('mask');
+  m.className='modal '+(win?'win':'lose');
+  m.innerHTML='<h2>'+(win?'任务完成':'任务失败')+'</h2>'+
+    '<p>'+(win?'所有雷区已排除，恭喜完成本次行动。':'你触发了地雷，行动中止。')+'</p>'+
+    '<div class="big">'+S.score+'</div>'+
+    '<p>用时 '+S.sec+'s · 最高连击 '+S.maxCombo+'x · 难度 '+({easy:'侦察兵',medium:'突击队',hard:'深渊者'})[S.lv]+'</p>'+
+    '<button onclick="closeModal();init(\''+S.lv+'\')">再来一局</button>';
+  mask.classList.add('show');
+}
+function closeModal(){$('mask').classList.remove('show')}
+
+/* ---------- 道具（free 与 campaign 共用，技能在战役内修正数值） ---------- */
+function renderPowers(){
+  $('powers').querySelectorAll('.power').forEach(p=>{
+    const t=p.dataset.p,n=S.powers[t];
+    p.querySelector('.ct').textContent='x'+n;
+    p.classList.toggle('empty',n<=0);
+    p.classList.toggle('active',S.select===t);
+  });
+}
+$('powers').addEventListener('click',e=>{
+  const p=e.target.closest('.power');if(!p)return;
+  const t=p.dataset.p;
+  if(!S.started){banner('请先翻开一个格子再使用道具');return}
+  if(S.powers[t]<=0){banner('该道具已用完');return}
+  if(t==='shield'){
+    S.powers[t]--;S.powersUsed++;S.usedPower=true;
+    S.shieldLayers+=hasSkill('shield_stack')?2:1; // shield_stack：2 层计数
+    renderPowers();banner('防护盾已激活，可抵挡 '+(hasSkill('shield_stack')?2:1)+' 次踩雷');beep(880,.15,'triangle');return;
+  }
+  if(t==='freeze'){
+    S.powers[t]--;S.powersUsed++;S.usedPower=true;renderPowers();S.freezing=true;
+    const dur=hasSkill('chrono_ext')?15000:10000; // chrono_ext：10s → 15s
+    banner('时空冻结：计时暂停 '+(dur/1000)+' 秒');beep(1100,.2,'sine');
+    clearTimeout(freezeT);freezeT=setTimeout(()=>S.freezing=false,dur);return;
+  }
+  S.select=S.select===t?null:t;renderPowers();
+  $('powerTip').textContent=S.select?'已选择 '+PNAMES[S.select]+'，点击一个格子生效':'选择道具后点击格子生效。每达成 10 连击可随机获得一个道具。';
+});
+function usePowerAt(r,c){
+  const t=S.select;S.select=null;S.powers[t]--;S.powersUsed++;S.usedPower=true;renderPowers();
+  $('powerTip').textContent='选择道具后点击格子生效。每达成 10 连击可随机获得一个道具。';
+  if(t==='detector'){
+    // 【DS】二维数组邻域遍历：scan_range 把半径 1(3×3) 扩到 2(5×5)
+    const rad=hasSkill('scan_range')?2:1,cells=[];
+    for(let dr=-rad;dr<=rad;dr++)for(let dc=-rad;dc<=rad;dc++){
+      const a=r+dr,b=c+dc;
+      if(a>=1&&a<=S.r&&b>=1&&b<=S.c&&S.st[a][b]===0)cells.push([a,b]);
+    }
+    cells.forEach(([a,b])=>{
+      if(S.mine[a][b]){S.st[a][b]=2;S.flagged++;const e=el(a,b);e.className='cell covered flag';e.textContent='⚑'}
+    });
+    const safe=cells.find(([a,b])=>!S.mine[a][b]);
+    if(safe){const e=el(safe[0],safe[1]);e.classList.add('hint');setTimeout(()=>e.classList.remove('hint'),1000)}
+    banner('探测器扫描完成（'+(rad*2+1)+'×'+(rad*2+1)+'）：已标记周围地雷');beep(990,.2,'sine');updateHud();reapplyCellFx();
+  }
+  if(t==='disarm'){
+    if(S.st[r][c]===2){banner('这里已经插旗了');S.powers[t]++;S.powersUsed--;renderPowers();return}
+    if(S.mine[r][c]){
+      S.mine[r][c]=false;S.st[r][c]=2;S.flagged++;recalc();
+      const e=el(r,c);e.className='cell covered flag';e.textContent='⚑';
+      banner('拆弹成功！地雷已移除');chord([700,900]);updateHud();reapplyCellFx();
+    }else{
+      banner('这里不是地雷，已为你翻开');flood([[r,c]]);
+    }
+    checkWin();
+  }
+}
+
+/* ==========================================================================
+   战役规则插件 —— 字符串标签挂载行为，避免 20 份重复代码
+   ========================================================================== */
+function ruleHas(t){return S.rules.includes(t)}
+function fogFromRules(){const t=S.rules.find(x=>x.startsWith('fog-radius:'));return t?parseInt(t.split(':')[1],10):-1}
+function currentShiftEvery(){return S.phase===2?12:(S.level&&S.level.shiftEvery)||0}
+function currentShiftCount(){return S.phase===2?2:1}
+function currentErodeEvery(){return S.phase===2?30:(S.level&&S.level.erodeEvery)||0}
+function reapplyCellFx(){
+  $('board').querySelectorAll('.cell.covered').forEach(e=>e.classList.toggle('is-static',!!S.stormOn));
+  applyFog();
+}
+function applyFog(){
+  const rad=S.fogRadius;
+  $('board').querySelectorAll('.cell.covered').forEach(e=>{
+    let vis=true;
+    if(rad>=0){
+      vis=false;const r=+e.dataset.r,c=+e.dataset.c;
+      for(let dr=-rad;dr<=rad&&!vis;dr++)for(let dc=-rad;dc<=rad;dc++){
+        const rr=r+dr,cc=c+dc;
+        if(rr>=1&&rr<=S.r&&cc>=1&&cc<=S.c&&S.st[rr][cc]===1){vis=true;break}
+      }
+    }
+    e.classList.toggle('is-fog',!vis);
+  });
+}
+/** 【DS】集合 Set + 九邻域约束查询：候选格必须未翻开/未插旗/非雷/八邻域无已翻开格
+ *  硬约束保证「已翻开区的数字永不改变」——玩家既有推理不被推翻（支柱 P1） */
+function validShiftTarget(r,c){
+  if(r<1||r>S.r||c<1||c>S.c)return false;
+  if(S.st[r][c]!==0||S.mine[r][c])return false;
+  return near(r,c).every(([a,b])=>S.st[a][b]!==1);
+}
+function pickShiftTarget(){
+  const cand=[];
+  for(let r=1;r<=S.r;r++)for(let c=1;c<=S.c;c++)if(validShiftTarget(r,c))cand.push([r,c]);
+  return cand.length?cand[Math.floor(Math.random()*cand.length)]:null;
+}
+function performShift(target){
+  const src=[];
+  for(let r=1;r<=S.r;r++)for(let c=1;c<=S.c;c++)if(S.mine[r][c]&&S.st[r][c]!==2)src.push([r,c]);
+  if(!src.length)return;
+  const [sr,sc]=src[Math.floor(Math.random()*src.length)];
+  const dst=(target&&validShiftTarget(target[0],target[1]))?target:pickShiftTarget();
+  if(!dst)return; // 候选集为空则跳过，不跨帧累积
+  S.mine[sr][sc]=false;S.mine[dst[0]][dst[1]]=true;recalc(); // 迁移后全盘重算九邻域
+  const e=el(dst[0],dst[1]);if(e){e.classList.add('is-shift-warn');setTimeout(()=>e.classList.remove('is-shift-warn'),700)}
+  banner('雷区迁移：一枚地雷已改变坐标');beep(220,.2,'sawtooth',.05);
+}
+/** 【DS】状态机回退：st[r][c] 从 2(旗) → 0(隐藏)，只拔旗不改雷 → 剩余雷数显示始终准确 */
+function erodeFlag(){
+  const flags=[];
+  for(let r=1;r<=S.r;r++)for(let c=1;c<=S.c;c++)if(S.st[r][c]===2&&!el(r,c).classList.contains('known-mine'))flags.push([r,c]);
+  if(!flags.length)return;
+  const [r,c]=flags[Math.floor(Math.random()*flags.length)];
+  S.st[r][c]=0;S.flagged--;const e=el(r,c);
+  e.className='cell covered';e.textContent='';
+  if(hasSkill('flag_hint')){e.classList.add('flag-lost');setTimeout(()=>e.classList.remove('flag-lost'),2000)}
+  updateHud();reapplyCellFx();banner('记忆侵蚀：一面旗标已消失');beep(180,.25,'sawtooth',.05);
+}
+function ghostFlash(){
+  const mines=[];
+  for(let r=1;r<=S.r;r++)for(let c=1;c<=S.c;c++)if(S.mine[r][c]&&S.st[r][c]===0)mines.push([r,c]);
+  for(let i=0;i<Math.min(3,mines.length);i++){
+    const k=Math.floor(Math.random()*mines.length),[r,c]=mines.splice(k,1)[0],e=el(r,c);
+    if(e){e.classList.add('is-ghost');setTimeout(()=>e.classList.remove('is-ghost'),2000)}
+  }
+  banner('幽灵编队：3 枚未排查地雷短暂显形');beep(660,.18,'triangle',.04);
+}
+/** 【DS】有限状态机 FSM：state∈{1,2,3}，阈值 progress≥1/3、≥2/3 触发转换，切换有 2s 保护态 */
+function applyPhaseRules(){
+  if(S.phase===1){S.fogRadius=1+(hasSkill('fog_pierce')?1:0)}
+  else if(S.phase===2){S.fogRadius=-1}
+  else{S.fogRadius=-1;S.tLimit=90;S.sec=0;$('timer').innerHTML='00<small>:00</small>'}
+  reapplyCellFx();updateRuleHud();
+}
+function checkPhase(){
+  if(!ruleHas('phases')||S.over||S.phase>=3)return;
+  const progress=S.revealed/(S.r*S.c-S.m);
+  const np=(S.phase===1&&progress>=1/3)?2:(S.phase===2&&progress>=2/3)?3:S.phase;
+  if(np===S.phase)return;
+  S.phase=np;S.phaseProtected=true;
+  clearTimeout(S._pT);S._pT=setTimeout(()=>S.phaseProtected=false,2000);
+  applyPhaseRules();
+  banner('相位跃迁保护 · '+PHASE_TEXT[np]);beep(200+np*100,.4,'sawtooth',.06);
+}
+function tickRules(){
+  if(!S.level||S.over)return;
+  const t=S.sec;
+  // 1-4 静电风暴：t mod 18 ∈ [15,18) 进入 3s 遮罩；只切 CSS 类，不改二维数组
+  if(ruleHas('fog-pulse')){
+    const on=(t%18)>=15;
+    if(!!S.stormOn!==on){
+      S.stormOn=on;
+      $('board').querySelectorAll('.cell.covered').forEach(e=>e.classList.toggle('is-static',on));
+      if(on){banner('⚡ 静电风暴：扫描仪暂时失效');beep(140,.4,'sawtooth',.05)}
+    }
+  }
+  const every=currentShiftEvery();
+  if(every&&t>0){
+    const rem=every-(t%every);
+    if(rem===2&&hasSkill('mine_shift_alert')&&!S.warnTarget){
+      const p=pickShiftTarget();
+      if(p){S.warnTarget=p;const e=el(p[0],p[1]);if(e)e.classList.add('is-shift-warn');banner('⚠ 跃迁预警：坐标已锁定')}
+    }
+    if(t%every===0){
+      for(let i=0;i<currentShiftCount();i++){
+        let p=S.warnTarget;S.warnTarget=null;
+        if(!p||!validShiftTarget(p[0],p[1]))p=pickShiftTarget();
+        performShift(p);
+      }
+    }
+  }
+  const erode=currentErodeEvery();
+  if(erode&&t>0&&t%erode===0)erodeFlag();
+  if(ruleHas('ghost')&&t>0&&t%12===0)ghostFlash();
+}
+function updateRuleHud(){
+  if(!S.level||APP.mode!=='campaign')return;
+  const parts=[];
+  if(S.tLimit)parts.push('⏱ 剩余 '+Math.max(0,S.tLimit-S.sec)+'s');
+  if(ruleHas('overload'))parts.push('🔥 命中 '+S.hits+'/3');
+  if(ruleHas('phases'))parts.push('🕳 阶段 '+S.phase+'/3');
+  if(S.fogRadius>=0)parts.push('🌫 视野 R'+S.fogRadius);
+  $('cmpExtra').textContent=parts.join(' · ');
+}
+
+/* ==========================================================================
+   关卡加载 / 战役地图 / 简报 / 结算
+   ========================================================================== */
+function buildLoadout(lv){
+  if(lv.rules.includes('no-power'))return {detector:0,shield:0,freeze:0,disarm:0};
+  const cap=Math.min(lv.pLimit===undefined?6:lv.pLimit,pCap(CMP.player.level));
+  const o={};for(const k of Object.keys(PNAMES))o[k]=clampNum(CMP.loadout[k],0,3,0);
+  if(hasSkill('abyss_protocol')&&lv.ch===5)for(const k of Object.keys(o))o[k]++; // 终章 +1，随后受 cap 约束
+  let total=Object.values(o).reduce((a,b)=>a+b,0);
+  for(const k of ['detector','freeze','disarm','shield'])while(total>cap&&o[k]>0){o[k]--;total--}
+  return o;
+}
+function initLevel(id){
+  const lv=LEVELS[id];if(!lv)return;
+  initBoard(lv.r,lv.c,lv.m,lv.rules,lv);
+  document.body.dataset.chapter=CHAPTERS[lv.ch-1].key;
+  $('cmpHud').hidden=false;
+  $('cmpId').textContent=lv.id+' '+lv.name;
+  $('cmpRules').innerHTML=lv.rules.length
+    ?lv.rules.map(t=>{const m=RULEMETA[t]||{ic:'◆',name:t};return '<span class="rtag" title="'+m.name+'">'+m.ic+' '+m.name+'</span>'}).join('')
+    :'<span class="rtag">标准排雷</span>';
+  S.tLimit=ruleHas('timed')?(lv.tLimit||0):0;
+  S.fogRadius=fogFromRules();
+  if(hasSkill('fog_pierce')&&S.fogRadius>=0)S.fogRadius++;
+  S.comboWindow=hasSkill('combo_guard')?3000:1800;
+  S.powers=CHEAT.on?cheatPowers(buildLoadout(lv)):buildLoadout(lv); // 作弊：无视 p-cap / no-power，用自定义数量
+  CMP.lastPlayed=id;saveCampaign(); // 切关写穿
+  if(ruleHas('phases')){S.phase=1;applyPhaseRules()}
+  if(id.endsWith('-4'))document.body.classList.add('boss-mode');
+  renderPowers();updateRuleHud();closeMap();closeModal();
+  const ch=CHAPTERS[lv.ch-1],line=BOSS_LINES[id];
+  banner(id.endsWith('-4')?(line?line.open:'Boss 关：'+ch.bossEn):(id.endsWith('-1')?ch.cn+' · 简报已载入':lv.name+' · 开始行动'));
+  beep(680,.12);
+}
+function levelUnlocked(id){
+  const lv=LEVELS[id];if(!lv)return false;
+  if(lv.id==='1-1')return true;
+  const need=8*(lv.ch-1);
+  if(CMP.player.totalStars<need)return false;
+  const ids=Object.keys(LEVELS).filter(k=>LEVELS[k].ch===lv.ch);
+  const idx=ids.indexOf(id);
+  return idx===0||!!(CMP.levels[ids[idx-1]]&&CMP.levels[ids[idx-1]].stars>=1);
+}
+function lockReason(id){
+  const lv=LEVELS[id],need=8*(lv.ch-1);
+  if(CMP.player.totalStars<need)return '还差 '+(need-CMP.player.totalStars)+' 星解锁第 '+lv.ch+' 章';
+  const ids=Object.keys(LEVELS).filter(k=>LEVELS[k].ch===lv.ch),idx=ids.indexOf(id);
+  return '请先通关 '+ids[idx-1]+'（至少 1 星）';
+}
+function renderMap(){
+  $('cmpStars').textContent='累计 '+CMP.player.totalStars+' / 60 星 · 章节门槛 8 星/章 · 等级 '+CMP.player.level+' · SP '+spLeft(CMP);
+  $('mapChapters').innerHTML=CHAPTERS.map(ch=>{
+    const need=8*(ch.n-1),unlocked=CMP.player.totalStars>=need;
+    const ids=Object.keys(LEVELS).filter(k=>LEVELS[k].ch===ch.n);
+    const got=ids.reduce((a,id)=>a+(CMP.levels[id]?CMP.levels[id].stars:0),0);
+    const nodes=ids.map(id=>{
+      const lv=LEVELS[id],rec=CMP.levels[id],ok=levelUnlocked(id),boss=id.endsWith('-4');
+      const cls='node'+(ok?(rec?' is-clear':' is-ready'):' is-locked')+(boss?' is-boss':'');
+      const stars=[0,1,2].map(i=>'<b>'+(rec&&rec.stars>i?'★':'☆')+'</b>').join('');
+      return '<div class="'+cls+'" data-node="'+id+'" title="'+(ok?lv.name:lockReason(id))+'">'+
+        (ok?(rec?'<span class="bx">✓</span>':(boss?'':'<span class="bx">▶</span>')):'<span class="bx">🔒</span>')+
+        '<div class="nid">'+id+'</div>'+
+        (boss?'<div class="boss-badge">'+ch.bossIc+'</div>':'')+
+        '<div class="nn">'+lv.name+'</div><div class="ne">'+lv.en+'</div>'+
+        '<div class="stars">'+stars+(rec?' '+rec.stars+'/3':'')+'</div>'+
+        '<div class="bt">'+(rec?rec.bestTime+'s 最佳':'目标 '+lv.tTarget+'s')+'</div></div>';
+    }).join('');
+    return '<section class="ch-card'+(unlocked?'':' is-ch-locked')+'" data-chapter="'+ch.key+'">'+
+      '<div class="ch-head"><span class="num">0'+ch.n+'</span><span class="cn">'+ch.cn+'</span>'+
+      '<span class="en">'+ch.en+'</span><span class="prog">'+got+' / 12 ★'+(unlocked?'':' · 🔒 需 '+need+' 星')+'</span></div>'+
+      '<div class="ch-grid">'+nodes+'</div></section>';
+  }).join('');
+  $('mapChapters').querySelectorAll('.node').forEach(n=>n.onclick=()=>{
+    const id=n.dataset.node;
+    if(!levelUnlocked(id)){banner(lockReason(id));beep(140,.15);return}
+    showBrief(id);
+  });
+}
+function showBrief(id){
+  const lv=LEVELS[id],ch=CHAPTERS[lv.ch-1],boss=id.endsWith('-4'),line=BOSS_LINES[id];
+  if(CMP.settings.skipBrief){startLevelById(id);return} // 已在辅助设置中记忆"跳过简报"
+  document.body.dataset.chapter=ch.key; // 简报先切主题色，再进关卡
+  const story=lv.id.endsWith('-1')?ch.story:(boss?(line?line.open:''):('第 '+ch.n+' 章 · '+ch.cn+'。'+lv.name+' —— 保持冷静，按数字推理。'));
+  const rules=lv.rules.length?lv.rules.map(t=>{const m=RULEMETA[t]||{ic:'◆',name:t};return '<span class="rtag">'+m.ic+' '+m.name+'</span>'}).join(''):'<span class="rtag">标准排雷</span>';
+  const m=$('modal');
+  m.className='modal brief'+(boss?' boss-alert':'');
+  m.innerHTML=(boss?'<div class="boss-art">'+ch.bossIc+'</div><h2 style="color:var(--red)">⚠ WARNING · '+ch.bossEn+'</h2>':'<h2>'+lv.id+' · '+lv.name+'</h2>')+
+    '<p style="max-height:4.2em;overflow:auto;text-align:left">'+story+'</p>'+
+    '<div class="ruleline">'+rules+'</div>'+
+    '<div class="goal">棋盘 '+lv.r+'×'+lv.c+' · '+lv.m+' 雷 · 目标 ≤'+lv.tTarget+'s · '+(lv.cTarget?('连击 ≥'+lv.cTarget):'连击禁用')+' · 道具上限 '+lv.pLimit+'</div>'+
+    '<button onclick="startLevelById(\''+id+'\')">'+(boss?'迎战':'开始行动')+'</button>'+
+    '<button class="ghost-btn" onclick="openMap()">返回地图</button>';
+  $('mask').classList.add('show');
+}
+function startLevelById(id){closeModal();closeMap();initLevel(id)}
+function openMap(){
+  stopGame();$('cmpHud').hidden=true;
+  renderMap();renderSkills();renderLoadout();
+  $('cmpMap').classList.add('show');
+}
+function closeMap(){$('cmpMap').classList.remove('show')}
+function stopGame(){
+  clearInterval(timer);clearTimeout(comboT);clearTimeout(freezeT);
+  if(S)S.over=true;
+  document.body.classList.remove('boss-mode','is-overload-hit');
+  $('board').querySelectorAll('.cell').forEach(e=>e.classList.remove('is-static','is-fog','is-ghost','is-shift-warn','hint','wrong-flag','flag-lost'));
+}
+
+/* ---------- 星级 / 结算 / 成长 ---------- */
+/** 【DS】位运算：三星压进 3 bit，popcount3 取星数（空间优化实践） */
+function calcStars(lv,sec,maxCombo,powersUsed){
+  let bits=1; // bit0：通关保底
+  if(sec<=lv.tTarget)bits|=2;                                    // bit1：时间达标
+  if(maxCombo>=(lv.cTarget||0)&&powersUsed===0)bits|=4;          // bit2：连击达标且零道具
+  return (bits&1)+((bits>>1)&1)+((bits>>2)&1);
+}
+function onLevelClear(){
+  const lv=S.level,prev=CMP.levels[lv.id],firstClear=!prev;
+  const stars=calcStars(lv,S.sec,S.maxCombo,S.powersUsed);
+  // 作弊隔离：导演模式通关只弹结算庆祝，不写星级/XP/存档（不污染战役进度）
+  if(CHEAT.on){banner('导演模式：本次通关不计入战役存档');showSettle(true,{stars:stars,gain:0,levelUp:false,cheat:true});return}
+  // XP_gain = xp_base × (1+0.5×(stars−1)) × (firstClear?1:0.2)
+  const gain=Math.round(lv.xp*(1+0.5*(stars-1))*(firstClear?1:0.2));
+  CMP.levels[lv.id]={
+    stars:Math.max(prev?prev.stars:0,stars),                    // 历史最高，不因低分重打下降
+    bestTime:Math.min(prev?prev.bestTime:Infinity,S.sec),
+    bestScore:Math.max(prev?prev.bestScore:0,S.score),
+    bestCombo:Math.max(prev?prev.bestCombo:0,S.maxCombo),
+    clears:(prev?prev.clears:0)+1};
+  CMP.player.xp+=gain;
+  const oldLv=CMP.player.level;
+  CMP.player.level=levelFromXp(CMP.player.xp);
+  CMP.player.totalStars=Object.values(CMP.levels).reduce((a,e)=>a+e.stars,0);
+  CMP.player.sp=spLeft(CMP);
+  saveCampaign(); // 通关写穿
+  if(lv.id.endsWith('-4'))banner(BOSS_LINES[lv.id].kill);
+  showSettle(true,{stars:stars,gain:gain,levelUp:CMP.player.level>oldLv});
+}
+function nextLevelId(id){const ids=Object.keys(LEVELS),i=ids.indexOf(id);return i>=0&&i<ids.length-1?ids[i+1]:null}
+function showSettle(win,info){
+  const lv=S.level,m=$('modal');info=info||{};
+  m.className='modal settle '+(win?'win':'lose');
+  if(!win){
+    const reason={timeout:'倒计时归零，行动超时。',mine:'你触发了地雷，行动中止。',overload:'过载命中达到 3 次，核心熔毁。'}[info.reason]||'行动中止。';
+    m.innerHTML='<h2>任务失败</h2><p>'+reason+'</p><p>扫描仪黑屏。你最后的坐标已经上传。</p>'+
+      '<button onclick="startLevelById(\''+lv.id+'\')">重新部署</button>'+
+      '<button class="ghost-btn" onclick="setMode(\'campaign\')">返回地图</button>';
+    $('mask').classList.add('show');return;
+  }
+  const st=info.stars||0;
+  const cond=[['通关','达成'],['时间 ≤ '+lv.tTarget+'s（用时 '+S.sec+'s）',S.sec<=lv.tTarget?'达成':'未达成'],
+    ['连击 ≥ '+(lv.cTarget||0)+' 且零道具（'+S.maxCombo+'x / '+S.powersUsed+' 次）',(S.maxCombo>=(lv.cTarget||0)&&S.powersUsed===0)?'达成':'未达成']];
+  const stars=['★','★','★'].map((x,i)=>'<span class="star'+(st>i?' on':'')+'">'+x+'</span>').join('');
+  const nid=nextLevelId(lv.id);
+  m.innerHTML='<h2>任务完成</h2>'+(info.cheat?'<p style="color:#39ff9e;font:600 13px ui-monospace,monospace">⚙ 导演模式 · 本局成绩不计入存档</p>':'')+'<p>'+(SETTLE_TEXT[st]||'')+'</p>'+
+    '<div class="stars-rating">'+stars+'</div>'+
+    '<div class="rows">'+cond.map(([k,v])=>'<div class="row '+(v==='达成'?'ok':'no')+'"><span>'+k+'</span><b>'+v+'</b></div>').join('')+
+    '<div class="row"><span>本局得分</span><b>'+S.score+'</b></div>'+
+    '<div class="row"><span>累计星数</span><b>'+CMP.player.totalStars+' / 60</b></div></div>'+
+    '<div class="xp">+'+info.gain+' XP'+(info.levelUp?' · 等级提升至 Lv'+CMP.player.level+'！':'')+'</div>'+
+    '<div>'+(nid?'<button onclick="startLevelById(\''+nid+'\')">下一关 '+nid+'</button>':'')+
+    '<button class="ghost-btn" onclick="startLevelById(\''+lv.id+'\')">重打</button>'+
+    '<button class="ghost-btn" onclick="setMode(\'campaign\')">返回地图</button></div>';
+  $('mask').classList.add('show');
+}
+
+/* ---------- 技能树 UI（9 节点 DAG，L0–L3 拓扑分层） ---------- */
+function renderSkills(){
+  const box=$('treeBody');if(!box)return;
+  box.innerHTML=[0,1,2,3].map(L=>{
+    const row=Object.keys(SKILLS).filter(k=>SKILLS[k].layer===L);
+    return '<div class="tree-col"><div class="tree-lv">L'+L+' · 拓扑层</div>'+row.map(id=>{
+      const s=SKILLS[id],learned=CMP.skills.includes(id);
+      const avail=!learned&&CMP.player.level>=s.lv&&s.pre.every(p=>CMP.skills.includes(p))&&spLeft(CMP)>=s.cost;
+      const cls=learned?'is-learned':(avail?'is-available':'is-locked');
+      const title=s.name+'｜'+s.desc+'｜花费 '+s.cost+' SP｜需要 Lv'+s.lv+'｜前置：'+(s.pre.join('+')||'无');
+      return '<button class="skill '+cls+'" data-s="'+id+'" title="'+title+'">'+
+        '<span class="sic">'+s.ic+'</span><b>'+s.name+'</b><small>'+s.cost+' SP · Lv'+s.lv+'</small></button>';
+    }).join('')+'</div>';
+  }).join('');
+  box.querySelectorAll('.skill').forEach(b=>b.onclick=()=>buySkill(b.dataset.s));
+}
+function buySkill(id){
+  const s=SKILLS[id];if(!s)return;
+  if(CMP.skills.includes(id)){banner('已解锁该技能');return}
+  if(CMP.player.level<s.lv){banner('需要等级 '+s.lv+' 才能购买');return}
+  if(!s.pre.every(p=>CMP.skills.includes(p))){banner('前置技能未解锁：'+s.pre.join(' + '));return}
+  if(spLeft(CMP)<s.cost){banner('技能点不足');return}
+  CMP.skills.push(id);CMP.player.sp=spLeft(CMP);saveCampaign(); // 购买技能写穿
+  renderSkills();banner('技能解锁：'+s.name+' · '+s.desc);chord([600,800,1000]);
+}
+function showSkills(){
+  const m=$('modal');m.className='modal skill-modal';
+  m.innerHTML='<h2>技能树 <span class="sp-badge">'+spLeft(CMP)+' SP</span></h2>'+
+    '<p>【DS】有向无环图 + Kahn 拓扑排序：同一层技能并排，箭头方向 = 前置依赖</p>'+
+    '<div class="tree" id="treeBody"></div><button onclick="closeModal()">关闭</button>';
+  $('mask').classList.add('show');renderSkills();
+}
+function renderLoadout(){
+  const cap=pCap(CMP.player.level);
+  $('loadoutBox').innerHTML='<span class="muted">道具携带（上限 '+cap+'，单类 ≤3；关卡规则会覆盖）</span>'+
+    Object.keys(PNAMES).map(k=>'<span class="lo"><button data-d="-1" data-k="'+k+'">−</button>'+
+      PNAMES[k]+' <b>'+CMP.loadout[k]+'</b><button data-d="1" data-k="'+k+'">+</button></span>').join('');
+  $('loadoutBox').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.k,d=+b.dataset.d,n=CMP.loadout[k]+d;
+    const total=Object.values(CMP.loadout).reduce((a,x)=>a+x,0);
+    if(n<0||n>3){banner('单类道具上限 3');return}
+    if(d>0&&total>=cap){banner('已达携带上限 '+cap);return}
+    CMP.loadout[k]=n;saveCampaign();renderLoadout();beep(620,.06);
+  });
+}
+
+/* ---------- 辅助设置 / 模式切换 ---------- */
+function applySettings(){
+  const st=CMP.settings;
+  document.body.classList.toggle('a11y-shapes',!!st.shapes);
+  document.body.classList.toggle('a11y-contrast',!!st.contrast);
+  document.body.classList.toggle('reduce-motion',!!st.reduceMotion);
+}
+function showA11y(){
+  const st=CMP.settings,m=$('modal');m.className='modal';
+  const rows=[['shapes','形状编码（数字角标 ●▲■◆…）'],['contrast','高对比数字'],
+    ['reduceMotion','减少动效'],['skipBrief','跳过关卡简报']];
+  m.innerHTML='<h2>♿ 辅助设置</h2>'+rows.map(([k,label])=>
+    '<label class="setting-row"><span>'+label+'</span><input type="checkbox" data-set="'+k+'"'+(st[k]?' checked':'')+'></label>').join('')+
+    '<button onclick="closeModal()">完成</button>';
+  $('mask').classList.add('show');
+  m.querySelectorAll('input').forEach(i=>i.onchange=()=>{
+    CMP.settings[i.dataset.set]=i.checked;applySettings();saveCampaign();
+  });
+}
+
+/* ==========================================================================
+   作弊 / 导演模式 面板（CHEAT CONSOLE）—— 用户自定义道具数量 + 调试开关
+   ========================================================================== */
+const CHEAT_ICONS={detector:'◎',shield:'⬡',freeze:'❄',disarm:'✂'};
+function showCheat(){
+  const m=$('modal');m.className='modal cheat-modal';
+  const powerRows=Object.keys(PNAMES).map(k=>
+    '<div class="cheat-row"><span class="cr-name"><span class="ic">'+CHEAT_ICONS[k]+'</span>'+PNAMES[k]+'</span>'+
+    '<span class="cheat-stepper"><button data-pstep="-1" data-pk="'+k+'">−</button>'+
+    '<input type="number" min="0" max="99" data-pinput="'+k+'" value="'+CHEAT.powers[k]+'">'+
+    '<button data-pstep="1" data-pk="'+k+'">+</button></span></div>').join('');
+  const tog=(key,label)=>'<div class="cheat-row"><span class="cr-name">'+label+'</span>'+
+    '<span class="cheat-toggle'+(CHEAT[key]?' on':'')+'" data-ctog="'+key+'"></span></div>';
+  m.innerHTML='<h2>⚙ 导演模式 / CHEAT CONSOLE</h2>'+
+    '<div class="cheat-tip">作弊局的成绩<b>不计入排行榜、成就与战役存档</b>，放心调试。<br>道具数量对新开局立即生效，也可点「应用到当前局」实时生效。</div>'+
+    '<div class="cheat-sec"><h4>① 道具数量自定义（0–99，无视关卡上限）</h4>'+powerRows+
+      '<div class="cheat-actions" style="grid-template-columns:1fr"><button data-act="apply">↻ 应用到当前局</button></div></div>'+
+    '<div class="cheat-sec"><h4>② 调试开关</h4>'+
+      tog('radar','🔍 雷达透视（显示所有雷的位置）')+
+      tog('god','🛡 无敌模式（踩雷自动标记，不失败）')+
+      tog('freezeTime','⏸ 冻结计时（秒数与限时都停止）')+
+      tog('on','⚙ 启用导演模式（总开关）')+'</div>'+
+    '<div class="cheat-sec"><h4>③ 快捷操作</h4><div class="cheat-actions">'+
+      '<button data-act="flagall">⚑ 自动插旗所有雷</button>'+
+      '<button data-act="clear">✓ 一键通关本局</button>'+
+      '<button data-act="xp">⭐ 战役满级 + 解锁全部技能</button>'+
+      '<button data-act="unlock">🗺 解锁全部 20 关</button>'+
+      '<button data-act="reset" class="danger">♻ 重置全部存档（含排行榜）</button>'+
+      '<button data-act="close">关闭面板</button>'+
+    '</div></div>';
+  $('mask').classList.add('show');
+
+  // 道具数量：步进按钮 + 输入框
+  m.querySelectorAll('[data-pstep]').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.pk,n=Math.min(99,Math.max(0,CHEAT.powers[k]+ +b.dataset.pstep));
+    CHEAT.powers[k]=n;m.querySelector('[data-pinput="'+k+'"]').value=n;saveCheat();
+  });
+  m.querySelectorAll('[data-pinput]').forEach(i=>i.onchange=()=>{
+    const k=i.dataset.pinput,n=Math.min(99,Math.max(0,parseInt(i.value,10)||0));
+    CHEAT.powers[k]=n;i.value=n;saveCheat();
+  });
+  // 四个开关
+  m.querySelectorAll('[data-ctog]').forEach(t=>t.onclick=()=>{
+    const k=t.dataset.ctog;CHEAT[k]=!CHEAT[k];t.classList.toggle('on',CHEAT[k]);
+    saveCheat();applyCheatBody();
+    if(k==='radar'||k==='on')renderRadar();
+    beep(CHEAT[k]?720:420,.08);
+  });
+  // 动作按钮
+  m.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>cheatAction(b.dataset.act));
+}
+function cheatAction(act){
+  switch(act){
+    case 'apply':
+      S.powers=cheatPowers(S.powers);renderPowers();
+      banner('道具数量已应用到当前局');beep(700,.1);break;
+    case 'flagall':{
+      if(!S.mine.length){banner('请先翻开一个格子完成布雷');break}
+      let n=0;for(let r=1;r<=S.r;r++)for(let c=1;c<=S.c;c++){
+        if(S.mine[r][c]&&S.st[r][c]===0){S.st[r][c]=2;S.flagged++;const e=el(r,c);if(e){e.className='cell covered flag';e.textContent='⚑'}n++}
+      }
+      updateHud();renderRadar();banner('已自动插旗 '+n+' 枚雷');chord([500,700,900]);break;
+    }
+    case 'clear':{
+      if(!S.mine.length){banner('请先翻开一个格子完成布雷');break}
+      S.revealed=S.r*S.c-S.m;checkWin();closeModal();break;
+    }
+    case 'xp':{
+      CMP.player.level=10;CMP.player.xp=50*10*9;
+      CMP.skills=Object.keys(SKILLS).slice();CMP.player.sp=spLeft(CMP);
+      saveCampaign();renderSkills&&renderSkills();banner('战役已满级，全部 9 个技能已解锁');chord([523,659,784,1047,1319]);break;
+    }
+    case 'unlock':{
+      Object.keys(LEVELS).forEach(id=>{CMP.levels[id]={stars:3,bestTime:0,bestScore:0,bestCombo:0,clears:0}});
+      CMP.player.totalStars=60;saveCampaign();banner('20 关全部解锁并满星（60★）');chord([523,659,784,1047]);break;
+    }
+    case 'reset':{
+      if(!confirm('⚠ 确定重置全部存档？包括战役进度、技能、成就与排行榜，且不可恢复。'))break;
+      try{['ms_campaign_v1','ms_ach','ms_lb'].forEach(k=>localStorage.removeItem(k))}catch(e){}
+      CMP=defaultCampaign();CMP.player.sp=spLeft(CMP);saveCampaign();
+      loadSaved();renderAch();renderLb();applyCheatBody();banner('存档已重置');beep(220,.3,'sawtooth');break;
+    }
+    case 'close':closeModal();break;
+  }
+}
+function setMode(mode){
+  stopGame();closeModal();APP.mode=mode;
+  document.body.dataset.mode=mode;
+  $('freeMode').classList.toggle('on',mode==='free');
+  $('cmpMode').classList.toggle('on',mode==='campaign');
+  if(mode==='campaign'){
+    $('diffBar').hidden=true;openMap();
+  }else{
+    $('diffBar').hidden=false;closeMap();$('cmpHud').hidden=true;
+    document.body.dataset.chapter='orbit';init(APP.freeLv);
+  }
+  beep(mode==='campaign'?880:600,.1);
+}
+$('modeSwitch').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.id==='freeMode'&&APP.mode==='free')return;
+  if(b.id==='cmpMode'&&APP.mode==='campaign')return;
+  setMode(b.id==='cmpMode'?'campaign':'free');
+});
+$('diffBar').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  $('diffBar').querySelectorAll('button').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');init(b.dataset.lv);beep(600,.1);
+});
+$('tiltBtn').onclick=()=>{tilt=!tilt;$('board').classList.toggle('tilt',tilt);$('tiltBtn').classList.toggle('on',tilt);$('tiltBtn').textContent='3D 视角：'+(tilt?'开':'关');CMP.settings.tilt=tilt;saveCampaign()};
+$('soundBtn').onclick=()=>{sound=!sound;$('soundBtn').classList.toggle('on',sound);$('soundBtn').textContent='音效：'+(sound?'开':'关');if(sound)beep(700,.1);CMP.settings.sound=sound;saveCampaign()};
+$('a11yBtn').onclick=showA11y;
+$('cheatBtn').onclick=showCheat;
+$('openSkills').onclick=showSkills;
+$('closeMapBtn').onclick=()=>{closeMap();banner('战役已暂停：点击格子可继续当前关卡')};
+$('backFreeBtn').onclick=()=>setMode('free');
+
+/* ---------- 启动 ---------- */
+CMP=loadCampaign();
+APP.topo=topoCheck(); // DAG 无环校验；若为 null 说明配置出现环（开发期断言）
+if(!APP.topo)console.warn('技能树 DAG 存在环，请检查 SKILLS.pre');
+if(CMP.settings.sound===false){sound=false;$('soundBtn').classList.remove('on');$('soundBtn').textContent='音效：关'}
+if(CMP.settings.tilt===false){tilt=false;$('tiltBtn').classList.remove('on');$('tiltBtn').textContent='3D 视角：关'}
+applySettings();loadSaved();init('medium');renderLb();
+applyCheatBody(); // 应用作弊模式状态（角标 / 雷达 / 无敌 / 总开关样式）
+let firstBoot=false; // 隐私模式下 localStorage 可能抛异常 → 降级为内存存档，不白屏
+try{firstBoot=!localStorage.getItem('ms_campaign_v1')}catch(e){firstBoot=true}
+if(firstBoot)saveCampaign(); // 首次迁移落盘（旧键不动）
+</script>
+</body>
+</html>
